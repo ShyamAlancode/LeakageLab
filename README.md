@@ -4,6 +4,12 @@
 
 A reproducible evaluation audit demonstrating how common methodological shortcuts inflate credit-card fraud scores, and what honest evaluation looks like. **This is an evaluation audit, not a production fraud-detection system.**
 
+### Key Takeaways (10-Seed Audit)
+- **Accuracy trap:** Flagging nothing scores **99.83%** accuracy while catching **0.0%** of fraud.
+- **Pre-split SMOTE inflation (seed-matched on original test rows):** PR-AUC rises by **+10.7 pts** (LightGBM), **+15.5 pts** (Random Forest), and **+3.0 pts** (Logistic Regression).
+- **Time-ordered split:** No significant degradation detected on this 48-hour dataset.
+- **Small positive counts:** Test sets hold only **74–95** frauds, so 95% bootstrap CIs are wide (~`±7–10` pts).
+
 ---
 
 ## The Problem
@@ -41,7 +47,7 @@ Seeds: `[42, 0, 1, 7, 13, 17, 99, 100, 123, 999]` | Bootstrap iters: `200` | Ale
 ## Audit Findings
 
 ### Mistake 1 — SMOTE Before the Split (Per-Seed Paired Leakage Gaps)
-Applying SMOTE to the full dataset **before** splitting interpolates synthetic fraud examples across the future train/test boundary. Evaluating Setup A′ (same leaked models tested *only* on original, non-synthetic test rows at real ~0.17% prevalence) against Setup B across the same 10 seeds isolates pure leakage from test-prevalence distortion:
+Applying SMOTE to the full dataset **before** splitting interpolates synthetic fraud examples across the future train/test boundary. Evaluating Setup A′ (same leaked models tested *only* on original, non-synthetic test rows at real ~0.17% prevalence) against Setup B across the same 10 seeds separates leakage from test-prevalence distortion (seed-matched):
 
 | Model | A′ Mean PR-AUC | B Mean PR-AUC | Per-Seed Paired Gap (`A′ − B`) |
 |---|---:|---:|---:|

@@ -6,5 +6,6 @@ data/
 archive/
 outputs/partial/
 *.egg-info/
+*.zip
 .env
 .ipynb_checkpoints/
