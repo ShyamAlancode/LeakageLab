@@ -1,5 +1,8 @@
 # LeakageLab: Credit-Card Fraud Evaluation Audit
 
+[![CI](https://github.com/ShyamAlancode/LeakageLab/actions/workflows/ci.yml/badge.svg)](https://github.com/ShyamAlancode/LeakageLab/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
+
 > **"How I made a fraud model look 99% accurate — and why that was completely wrong."**
 
 A reproducible evaluation audit demonstrating how common methodological shortcuts inflate credit-card fraud scores, and what honest evaluation looks like. **This is an evaluation audit, not a production fraud-detection system.**
