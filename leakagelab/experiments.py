@@ -9,6 +9,8 @@ B  — Honest: split first, scaler fit on train only, SMOTE in train only.
 C  — Time-ordered: chronological split, scaler fit on train only, SMOTE in train.
 """
 
+import hashlib
+import json
 import logging
 import time
 from pathlib import Path
@@ -126,6 +128,51 @@ def _collect(rows_preds, models):
     return pd.DataFrame(results), predictions
 
 
+_A_LABEL = "A: Leakage Trap (SMOTE Before Split)"
+_AP_LABEL = "A': Leakage Trap (Row-Identical Test)"
+_B_LABEL = "B: Honest Split-First (SMOTE in Train Only)"
+_B0_LABEL = "B0: Honest Split-First (No SMOTE)"
+_C_LABEL = "C: Time-Ordered Split (SMOTE in Train)"
+_C0_LABEL = "C0: Time-Ordered Split (No SMOTE)"
+
+
+def _config_tag(
+    models: List[str],
+    n_bootstrap: int,
+    alert_rate: float,
+    train_frac: float = 0.8,
+) -> str:
+    """Short deterministic hash of experiment & model hyperparameters for cache filenames."""
+    model_params = {m: get_model(m).get_params() for m in models}
+    payload = json.dumps(
+        {
+            "models": list(models),
+            "n_bootstrap": n_bootstrap,
+            "alert_rate": alert_rate,
+            "train_frac": train_frac,
+            "params": model_params,
+        },
+        sort_keys=True,
+        default=str,
+    )
+    return hashlib.sha1(payload.encode("utf-8")).hexdigest()[:8]
+
+
+def _is_valid_checkpoint(cached: pd.DataFrame, expected_setup: str, expected_seed: int) -> bool:
+    """Validate that a cached checkpoint CSV matches the expected setup, seed, and non-NaN CIs."""
+    if cached.empty:
+        return False
+    if "setup" not in cached.columns or "seed" not in cached.columns:
+        return False
+    if not (cached["setup"] == expected_setup).all():
+        return False
+    if not (cached["seed"] == expected_seed).all():
+        return False
+    if cached["pr_auc_ci_lo"].isna().any():
+        return False
+    return True
+
+
 def _run_seed_a(
     df: pd.DataFrame,
     seed: int,
@@ -137,34 +184,21 @@ def _run_seed_a(
     resume: bool,
 ) -> Tuple[pd.DataFrame, pd.DataFrame, Optional[Dict], Optional[Dict]]:
     """Run Setup A (SMOTE-then-split) and Setup A' (row-identical to Setup B) for one seed."""
+    cfg = _config_tag(models, n_bootstrap, alert_rate)
     a_csv = ap_csv = a_npz = ap_npz = None
     if partial_dir is not None:
         partial_dir = Path(partial_dir)
         partial_dir.mkdir(parents=True, exist_ok=True)
-        a_csv = partial_dir / f"a_seed{seed}.csv"
-        ap_csv = partial_dir / f"ap_v2_seed{seed}.csv"
-        a_npz = partial_dir / f"a_seed{seed}_preds.npz"
-        ap_npz = partial_dir / f"ap_v2_seed{seed}_preds.npz"
+        a_csv = partial_dir / f"a_{cfg}_seed{seed}.csv"
+        ap_csv = partial_dir / f"ap_v2_{cfg}_seed{seed}.csv"
+        a_npz = partial_dir / f"a_{cfg}_seed{seed}_preds.npz"
+        ap_npz = partial_dir / f"ap_v2_{cfg}_seed{seed}_preds.npz"
 
     if resume and a_csv is not None and a_csv.exists() and ap_csv.exists():
         if not save_preds or (a_npz.exists() and ap_npz.exists()):
             res_a = pd.read_csv(a_csv)
             res_ap = pd.read_csv(ap_csv)
-            expected_a = "A: Leakage Trap (SMOTE Before Split)"
-            expected_ap = "A': Leakage Trap (Row-Identical Test)"
-            valid_a = (
-                "setup" in res_a.columns and "seed" in res_a.columns
-                and (res_a["setup"] == expected_a).all()
-                and (res_a["seed"] == seed).all()
-                and not res_a["pr_auc_ci_lo"].isna().any()
-            )
-            valid_ap = (
-                "setup" in res_ap.columns and "seed" in res_ap.columns
-                and (res_ap["setup"] == expected_ap).all()
-                and (res_ap["seed"] == seed).all()
-                and not res_ap["pr_auc_ci_lo"].isna().any()
-            )
-            if valid_a and valid_ap:
+            if _is_valid_checkpoint(res_a, _A_LABEL, seed) and _is_valid_checkpoint(res_ap, _AP_LABEL, seed):
                 print(f"  [resume] A/A' seed={seed}: loaded checkpoint", flush=True)
                 preds_a = preds_ap = None
                 if save_preds:
@@ -266,12 +300,6 @@ def run_experiment_setup_a_and_a_prime(
 # B and C: one task per seed, optionally parallel, with per-seed checkpoints
 # --------------------------------------------------------------------------
 
-_B_LABEL = "B: Honest Split-First (SMOTE in Train Only)"
-_B0_LABEL = "B0: Honest Split-First (No SMOTE)"
-_C_LABEL = "C: Time-Ordered Split (SMOTE in Train)"
-_C0_LABEL = "C0: Time-Ordered Split (No SMOTE)"
-
-
 def _expected_label(kind: str) -> str:
     return {
         "b": _B_LABEL,
@@ -279,21 +307,6 @@ def _expected_label(kind: str) -> str:
         "c": _C_LABEL,
         "c_nosmote": _C0_LABEL,
     }[kind]
-
-
-def _is_valid_checkpoint(cached: pd.DataFrame, expected_setup: str, expected_seed: int) -> bool:
-    """Validate that a cached checkpoint CSV matches the expected setup, seed, and non-NaN CIs."""
-    if cached.empty:
-        return False
-    if "setup" not in cached.columns or "seed" not in cached.columns:
-        return False
-    if not (cached["setup"] == expected_setup).all():
-        return False
-    if not (cached["seed"] == expected_seed).all():
-        return False
-    if cached["pr_auc_ci_lo"].isna().any():
-        return False
-    return True
 
 
 def _run_seed(
@@ -309,12 +322,13 @@ def _run_seed(
     resume: bool,
 ) -> Tuple[pd.DataFrame, Optional[Dict[str, Dict[str, np.ndarray]]]]:
     """Run all models for one seed of Setup B/B0/C/C0 (bootstraps every seed)."""
+    cfg = _config_tag(models, n_bootstrap, alert_rate, train_frac=train_frac)
     csv_path = npz_path = None
     if partial_dir is not None:
         partial_dir = Path(partial_dir)
         partial_dir.mkdir(parents=True, exist_ok=True)
-        csv_path = partial_dir / f"{kind}_seed{seed}.csv"
-        npz_path = partial_dir / f"{kind}_seed{seed}_preds.npz"
+        csv_path = partial_dir / f"{kind}_{cfg}_seed{seed}.csv"
+        npz_path = partial_dir / f"{kind}_{cfg}_seed{seed}_preds.npz"
 
     expected_setup = _expected_label(kind)
     if resume and csv_path is not None and csv_path.exists():

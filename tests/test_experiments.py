@@ -117,3 +117,29 @@ def test_checkpoint_setup_column_validation(tmp_path):
 
     # Matching setup, matching seed, non-NaN CIs must be accepted
     assert _is_valid_checkpoint(cached_wrong_seed, _B_LABEL, 42)
+
+
+def test_config_tag_changes_with_settings():
+    """Config hash in checkpoint filenames must change when settings or model params change."""
+    from leakagelab.experiments import _config_tag
+
+    t1 = _config_tag(["lightgbm"], n_bootstrap=200, alert_rate=0.005, train_frac=0.8)
+    t2 = _config_tag(["lightgbm"], n_bootstrap=100, alert_rate=0.005, train_frac=0.8)
+    t3 = _config_tag(["lightgbm"], n_bootstrap=200, alert_rate=0.01, train_frac=0.8)
+    t4 = _config_tag(["lightgbm", "random_forest"], n_bootstrap=200, alert_rate=0.005, train_frac=0.8)
+    assert len({t1, t2, t3, t4}) == 4, "Each distinct config must produce a distinct hash tag"
+
+
+def test_checkpoint_validation_covers_a_and_ap(tmp_path):
+    """Setup A and A' checkpoints must validate setup label and seed via _is_valid_checkpoint."""
+    from leakagelab.experiments import _A_LABEL, _AP_LABEL, _is_valid_checkpoint
+
+    row = pd.DataFrame([{
+        "setup": _A_LABEL,
+        "model": "lightgbm",
+        "seed": 42,
+        "pr_auc_ci_lo": 0.99,
+    }])
+    assert _is_valid_checkpoint(row, _A_LABEL, 42)
+    assert not _is_valid_checkpoint(row, _AP_LABEL, 42)
+    assert not _is_valid_checkpoint(row, _A_LABEL, 7)

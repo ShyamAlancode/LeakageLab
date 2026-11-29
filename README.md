@@ -9,8 +9,8 @@ A reproducible evaluation audit demonstrating how common methodological shortcut
 
 ### Key Takeaways (10-Seed Audit)
 - **Accuracy trap:** Flagging nothing scores **99.83%** accuracy while catching **0.0%** of fraud.
-- **Row-identical pre-split leakage (`A′ − B` across 10 seeds, exact same `95` test frauds):** PR-AUC inflates by **+14.2 ± 2.7 pts** (Random Forest), **+9.2 ± 3.7 pts** (LightGBM), and **+1.3 ± 0.8 pts** (Logistic Regression).
-- **No-SMOTE control (`B0` vs `B` and `C0` vs `C`):** SMOTE's effect depends on both split and model—on random splits (`B`), plain training (`B0`) beats SMOTE for LR and RF in `9/10` seeds (`+2.6` and `+2.2` pts), whereas on the chronological split (`C`), SMOTE helps all three models (`10/10` seeds). For LightGBM, SMOTE shifts predicted probabilities upward, nearly doubling default-`0.50` financial cost (`$8,286` vs `$4,746` in `B`; `$8,105` vs `$3,127` in `C`).
+- **Row-identical pre-split leakage (`A′ − B` across 10 seeds, exact same `95` test frauds):** PR-AUC inflates by **+14.2 ± 2.7 pts** (Random Forest), **+9.4 ± 3.1 pts** (LightGBM), and **+1.3 ± 0.8 pts** (Logistic Regression).
+- **No-SMOTE control (`B0` vs `B` and `C0` vs `C`):** SMOTE's effect depends on both split and model—on random splits (`B`), plain training (`B0`) beats SMOTE for LR and RF in `9/10` seeds (`+2.6` and `+2.2` pts), whereas on the single chronological test window (`C`, `74` frauds), SMOTE scores higher for all three models. For untuned LightGBM, SMOTE shifts predicted probabilities upward, nearly doubling default-`0.50` financial cost (`$8,286` vs `$4,746` in `B`; `$8,105` vs `$3,127` in `C`).
 - **Time-ordered split:** With 1 split, `74` frauds, and a 48-hour span, **this dataset cannot answer long-term temporal drift**.
 
 ---
@@ -31,7 +31,7 @@ Seeds: `[42, 0, 1, 7, 13, 17, 99, 100, 123, 999]` | Bootstrap iters: `200` | Ale
 | **A: Leakage Trap (SMOTE Before Split)** | LightGBM | 10 | 56,651 | 98.92 ± 0.06% | 0.9994 ± 0.0000 | 0.9994 ± 0.0001 | [0.999, 0.999] | 1.0 ± 0.0% | n/a (capped) | 100.0 ± 0.0% | 1.0% |
 | **A': Leakage Trap (Row-Identical Test)** | Logistic Regression | 10 | 95 | 96.79 ± 0.08% | 0.9857 ± 0.0058 | 0.7273 ± 0.0609 | [0.635, 0.815] | 83.7 ± 3.6% | [0.764, 0.904] | 28.1 ± 1.2% | 100.0% |
 | **A': Leakage Trap (Row-Identical Test)** | Random Forest | 10 | 95 | 99.71 ± 0.03% | 0.9997 ± 0.0003 | 0.9340 ± 0.0244 | [0.889, 0.968] | 99.1 ± 0.9% | [0.972, 1.000] | 33.3 ± 0.3% | 100.0% |
-| **A': Leakage Trap (Row-Identical Test)** | LightGBM | 10 | 95 | 99.08 ± 0.06% | 0.9995 ± 0.0002 | 0.8698 ± 0.0394 | [0.808, 0.926] | 95.8 ± 1.6% | [0.918, 0.992] | 32.2 ± 0.6% | 100.0% |
+| **A': Leakage Trap (Row-Identical Test)** | LightGBM | 10 | 95 | 99.08 ± 0.05% | 0.9995 ± 0.0003 | 0.8718 ± 0.0421 | [0.811, 0.930] | 96.4 ± 1.6% | [0.926, 0.996] | 32.4 ± 0.5% | 100.0% |
 | **B0: Honest Split-First (No SMOTE)** | Logistic Regression | 10 | 95 | 99.92 ± 0.01% | 0.9746 ± 0.0095 | 0.7394 ± 0.0469 | [0.646, 0.822] | 84.3 ± 2.9% | [0.767, 0.910] | 28.3 ± 1.0% | 100.0% |
 | **B0: Honest Split-First (No SMOTE)** | Random Forest | 10 | 95 | 99.95 ± 0.01% | 0.9728 ± 0.0087 | 0.8139 ± 0.0386 | [0.738, 0.882] | 83.7 ± 2.8% | [0.761, 0.901] | 28.1 ± 0.9% | 100.0% |
 | **B0: Honest Split-First (No SMOTE)** | LightGBM | 10 | 95 | 99.85 ± 0.04% | 0.8869 ± 0.0461 | 0.5957 ± 0.0940 | [0.497, 0.693] | 74.5 ± 4.0% | [0.660, 0.829] | 25.0 ± 1.4% | 100.0% |
@@ -61,10 +61,10 @@ In Setup `A′`, the dataset is split *once* per seed into the exact same train/
 | Model | A′ Mean PR-AUC | B Mean PR-AUC | Row-Identical Paired Gap (`A′ − B`) |
 |---|---:|---:|---:|
 | **Logistic Regression** | 0.7273 | 0.7139 | **+1.3 ± 0.8 pts** |
-| **LightGBM** | 0.8698 | 0.7775 | **+9.2 ± 3.7 pts** |
+| **LightGBM** | 0.8718 | 0.7775 | **+9.4 ± 3.1 pts** |
 | **Random Forest** | 0.9340 | 0.7918 | **+14.2 ± 2.7 pts** |
 
-- **Model-family pattern:** The linear model shows minimal inflation (`+1.3` pts) while tree ensembles show substantial inflation (`+9.2` and `+14.2` pts), consistent with [Roth (2026)](https://arxiv.org/abs/2604.04199), which reports that memorization leakage scales with model capacity while global scaling leakage alone is negligible (`|ΔAUC| ≤ 0.005`). This is consistent with **SMOTE before the split** being the main driver (though `A′` leaks both scaler and SMOTE).
+- **Model-family pattern:** The linear model shows minimal inflation (`+1.3` pts) while tree ensembles show substantial inflation (`+9.4` and `+14.2` pts), consistent with [Roth (2026)](https://arxiv.org/abs/2604.04199), which reports that memorization leakage scales with model capacity while global scaling leakage alone is negligible (`|ΔAUC| ≤ 0.005`). This is consistent with **SMOTE before the split** being the main driver (though `A′` leaks both scaler and SMOTE).
 - **Why `A` vs `B` is misleading:** In Setup A, PR-AUC jumps to **0.9994** (LightGBM) and **0.9993** (Random Forest), mixing leakage with a ~50% fraud test prevalence (`56,651` positives).
 
 ![PR-AUC Across Evaluation Setups](outputs/figures/metric_inflation_barchart.png)
@@ -72,9 +72,9 @@ In Setup `A′`, the dataset is split *once* per seed into the exact same train/
 
 ### 2. No-SMOTE Control (`B0` vs `B` and `C0` vs `C`)
 Comparing honest splits **without SMOTE (`B0`, `C0`)** against **with SMOTE (`B`, `C`)** shows that SMOTE's effect depends on both the split and the model:
-- **Random split (`B0` vs `B`):** Without SMOTE, Logistic Regression (`0.7394` vs `0.7139`, better in `9/10` seeds by `+2.6 ± 2.0` pts) and Random Forest (`0.8139` vs `0.7918`, better in `9/10` seeds by `+2.2 ± 2.1` pts) outperform their SMOTE counterparts. By contrast, un-tuned LightGBM improves with SMOTE (`0.5957` → `0.7775`, SMOTE better in `10/10` seeds).
-- **Time-ordered split (`C0` vs `C`):** On the chronological split, SMOTE improves PR-AUC in **`10/10` seeds** across all three models: Logistic Regression (`0.7403` → `0.7692`, `+2.9` pts), Random Forest (`0.7851` → `0.8108`, `+2.6` pts), and LightGBM (`0.6560` → `0.7698`, `+11.4` pts).
-- **LightGBM bin-sampling artifact fixed:** LightGBM's default `bin_construct_sample_cnt=200000` subsamples ~`227k` training rows, which caused artificial seed-to-seed variance in `C0` (`0.297–0.774`). Setting `bin_construct_sample_cnt=500000` eliminates that sampling noise (`0.6560 ± 0.0000` across all 10 seeds).
+- **Random split (`B0` vs `B`, 10 independent splits):** Without SMOTE, Logistic Regression (`0.7394` vs `0.7139`, better in `9/10` seeds by `+2.6 ± 2.0` pts) and Random Forest (`0.8139` vs `0.7918`, better in `9/10` seeds by `+2.2 ± 2.1` pts) outperform their SMOTE counterparts. By contrast, untuned LightGBM improves with SMOTE (`0.5957` → `0.7775`, SMOTE better in `10/10` seeds).
+- **Time-ordered split (`C0` vs `C`, single chronological test window):** On this single test window (`74` frauds), SMOTE scores higher across all three models: Logistic Regression (`0.7403` → `0.7692`, `+2.9` pts), Random Forest (`0.7851` → `0.8108`, `+2.6` pts), and untuned LightGBM (`0.6560` → `0.7698`, `+11.4` pts). Because `C` and `C0` share one fixed test split and `C0` LR/LightGBM are deterministic across seeds, these 10 seeds reflect one test window rather than 10 independent comparisons.
+- **LightGBM bin-sampling artifact & untuned defaults:** LightGBM's default `bin_construct_sample_cnt=200000` subsampled our `227k–510k` training sets and caused artificial seed-to-seed variance in `C0` (`0.297–0.774`). Setting `bin_construct_sample_cnt=10_000_000` eliminates that sampling noise (`0.6560 ± 0.0000` in `C0`). Note also that **LightGBM was not hyperparameter-tuned** (`100` trees, `lr=0.05`): on seed `42`, increasing to `300` trees lowered `B0` PR-AUC (`0.5874` → `0.4688`) and slightly raised `C0` (`0.6560` → `0.6963`), while `scale_pos_weight` collapsed PR-AUC (`0.0706` in `B0`, `0.0903` in `C0`).
 
 ### 3. Accuracy as Primary Metric
 Raw accuracy in Setup B is **99.26 ± 0.12%** (LightGBM) and **97.46 ± 0.15%** (Logistic Regression). Yet the **Flag Nothing (all-genuine) baseline** achieves **99.83% accuracy** while catching **0.0% of fraud** (`PR-AUC = 0.0017`).
@@ -84,8 +84,8 @@ Moving from random split (`B`) to chronological out-of-time evaluation (`C`) cha
 
 ### 5. Uncertainty & Fixed Hyperparameters
 - **Test-set sampling noise (95% bootstrap CI, averaged across 10 seeds):** With `95` (`B`) or `74` (`C`) test frauds, 95% PR-AUC CIs span ~`±7–10` points (`[0.697, 0.855]` for LightGBM `B`).
-- **Training/split noise (`±` std across 10 seeds):** Reported separately; these two sources of variance do not add.
-- **No test-set hyperparameter tuning:** All models use fixed default parameters (`LogisticRegression(max_iter=1000)`, `RandomForest(n_estimators=50, max_depth=10)`, `LGBMClassifier(n_estimators=100, max_depth=6, lr=0.05, bin_construct_sample_cnt=500000)`). Tuning hyperparameters on the test set is another common source of leakage not exploited here.
+- **Training/split noise (`±` std across 10 seeds):** Reported separately; these two sources of variance do not add. Note that `C` and `C0` use a single fixed chronological split (`74` test frauds), so their effective sample size is **one test window** (`±` reflects SMOTE/model randomness only, and `0.0000` for deterministic `C0` LR/LightGBM).
+- **No test-set hyperparameter tuning:** All models use fixed default parameters (`LogisticRegression(max_iter=1000)`, `RandomForest(n_estimators=50, max_depth=10)`, `LGBMClassifier(n_estimators=100, max_depth=6, lr=0.05, bin_construct_sample_cnt=10_000_000)`). Tuning hyperparameters on the test set is another common source of leakage not exploited here.
 
 ---
 
@@ -103,7 +103,7 @@ To avoid **selection leakage** (picking a decision threshold on the test set) an
 | **C: Time-Ordered (SMOTE)** | `$7,728 ± $0` | `$8,105 ± $177` | `$3,916 ± $236` (med `$3,984`, `th = 0.91`) |
 | **C0: Time-Ordered (No SMOTE)** | `$7,728 ± $0` | `$3,127 ± $0` | **`$3,123 ± $0`** (med `$3,123`, `th = 0.72`) |
 
-SMOTE-balanced training shifts predicted probabilities upward so the default `0.50` threshold triggers excess false positives (`$8,286` in `B`, `$8,105` in `C`—worse than flagging nothing in `C`). Without SMOTE (`B0`, `C0`), predicted probabilities are not shifted upward (`$4,746` and `$3,127` at `0.50`). After OOF threshold tuning, **SMOTE is cheaper in `B` (`10/10` seeds, `-$1,321 ± $920`)**, whereas **no-SMOTE (`C0`) is cheaper in `C` (`10/10` seeds, `$3,123` vs `$3,916 ± $236`)**.
+SMOTE-balanced training shifts predicted probabilities upward so the default `0.50` threshold triggers excess false positives (`$8,286` in `B`, `$8,105` in `C`—worse than flagging nothing in `C`). Without SMOTE (`B0`, `C0`), predicted probabilities are not shifted upward (`$4,746` and `$3,127` at `0.50`). After OOF threshold tuning, **SMOTE is cheaper in `B` (`10/10` seeds, `-$1,321 ± $920`)**, whereas **on the single chronological test window (`C` vs `C0`), no-SMOTE (`$3,123`) is cheaper than SMOTE (`$3,916 ± $236`)**.
 
 | Setup B Cost Curve (Seed 42) | Setup C Cost Curve (Seed 42) |
 |---|---|

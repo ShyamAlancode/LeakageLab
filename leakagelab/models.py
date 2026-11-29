@@ -46,9 +46,10 @@ def get_model(
             "n_estimators": 100,
             "max_depth": 6,
             "learning_rate": 0.05,
-            # Default 200,000 subsamples on our ~227k-453k train sets and causes
+            # Default 200,000 subsamples on our ~227k-510k train sets and causes
             # artificial bin-sampling variance across seeds (e.g. C0 0.297-0.774).
-            "bin_construct_sample_cnt": 500000,
+            # 10,000,000 guarantees all rows are used across every setup (incl. A').
+            "bin_construct_sample_cnt": 10_000_000,
             "random_state": random_state,
             "verbose": -1,
             "n_jobs": 1,
