@@ -43,7 +43,7 @@ def test_bootstrap_ci_ordered():
 
 
 def test_cost_analysis_fp_only():
-    """Investigation cost should be charged to FP only, not to TP."""
+    """Investigation cost must be charged to FP only, not to TP."""
     y_true = np.array([0, 0, 1, 1])
     y_prob = np.array([0.1, 0.2, 0.8, 0.9])
     amounts = np.array([50.0, 100.0, 500.0, 1200.0])
@@ -53,16 +53,20 @@ def test_cost_analysis_fp_only():
                                       cost_per_investigation=20.0, n_thresholds=10)
     # Find the row closest to threshold=0.75
     row = df.iloc[(df["threshold"] - 0.75).abs().argsort()[:1]].iloc[0]
-    if row["true_positives"] == 2 and row["false_positives"] == 0:
-        assert row["investigation_cost"] == 0.0, "TP rows must not incur investigation cost"
+    assert row["true_positives"] == 2, "Expected 2 true positives at threshold ~0.75"
+    assert row["false_positives"] == 0, "Expected 0 false positives at threshold ~0.75"
+    assert row["investigation_cost"] == 0.0, "TP rows must not incur investigation cost"
 
 
 def test_flag_nothing_total_fraud_loss():
-    """At threshold=1.0 (flag nothing), fraud_loss = sum of all fraud amounts."""
+    """At the highest threshold (flag nothing), fraud_loss must equal sum of all fraud amounts."""
     y_true = np.array([0, 0, 1, 1])
     y_prob = np.array([0.1, 0.2, 0.8, 0.9])
     amounts = np.array([50.0, 100.0, 500.0, 1200.0])
     df = financial_threshold_analysis(y_true, y_prob, amounts, n_thresholds=50)
-    # At the highest threshold, nothing is flagged → fraud_loss = sum of fraud amounts
+    # At the highest threshold nothing is flagged → all fraud is missed
     last = df.iloc[-1]
-    assert last["fraud_loss"] >= 0
+    expected_loss = float(amounts[y_true == 1].sum())   # 500 + 1200 = 1700
+    assert last["fraud_loss"] == pytest.approx(expected_loss), (
+        f"Flag-nothing fraud_loss should be {expected_loss}, got {last['fraud_loss']}"
+    )

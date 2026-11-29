@@ -167,9 +167,12 @@ def financial_threshold_analysis(
     amounts : array-like
         Dollar amounts for each transaction.
     cost_per_investigation : float, default=15.0
-        Estimated human review cost in USD per flagged transaction.
+        Estimated human review cost in USD per **false positive** (a genuine
+        transaction flagged for manual review). True positives — correctly
+        identified fraud — are blocked or refunded and do not incur an
+        extra review cost in this model.
     n_thresholds : int, default=100
-        Number of probability thresholds to evaluate from 0.01 to 0.99.
+        Number of probability thresholds to evaluate from 0.01 to 0.999.
 
     Returns
     -------
@@ -181,7 +184,7 @@ def financial_threshold_analysis(
     y_prob = np.asarray(y_prob, dtype=float)
     amounts = np.asarray(amounts, dtype=float)
 
-    thresholds = np.linspace(0.01, 0.99, n_thresholds)
+    thresholds = np.linspace(0.01, 0.999, n_thresholds)
     records = []
 
     total_possible_fraud_loss = float(np.nansum(amounts[y_true == 1]))
@@ -197,8 +200,9 @@ def financial_threshold_analysis(
         fn_count = int(np.sum(fn))
         tp_count = int(np.sum(tp))
 
-        # Only FALSE POSITIVES incur the review cost (true positives are
-        # correctly identified fraud and would be blocked/refunded anyway).
+        # Only FALSE POSITIVES incur the review cost.
+        # True positives are correctly identified fraud (blocked/refunded) —
+        # they carry no extra investigation cost in this model.
         investigation_cost = fp_count * cost_per_investigation
         fraud_loss = float(np.nansum(amounts[fn]))   # nansum: tolerates NaN amounts
         fraud_prevented = float(np.nansum(amounts[tp]))

@@ -228,13 +228,13 @@ def main():
         )
 
     # Finding 5: 10-seed OOF cost analysis
-    print(f"5. Financial cost (${args.cost_per_alert:.0f}/alert, missed fraud = tx Amount USD, 5-fold OOF threshold across {len(seeds)} seeds):")
+    print(f"5. Financial cost (${args.cost_per_alert:.0f}/false positive, missed fraud = tx Amount USD, 5-fold OOF threshold across {len(seeds)} seeds):")
     for setup_lbl, grp in cost_all_df.groupby("setup", sort=False):
         print(
             f"   - {setup_lbl:<28}: Flag-Nothing=${grp['flag_nothing_loss'].mean():,.0f} ± ${grp['flag_nothing_loss'].std(ddof=1):,.0f} | "
             f"Default(0.50)=${grp['default_050_cost'].mean():,.0f} ± ${grp['default_050_cost'].std(ddof=1):,.0f} | "
             f"OOF-Sel=${grp['oof_test_cost'].mean():,.0f} ± ${grp['oof_test_cost'].std(ddof=1):,.0f} "
-            f"(th={grp['oof_threshold'].mean():.2f})"
+            f"(median=${grp['oof_test_cost'].median():,.0f}, th={grp['oof_threshold'].mean():.2f})"
         )
 
     print("=" * 80)

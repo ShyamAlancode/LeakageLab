@@ -148,24 +148,40 @@ def _run_seed_a(
 
     if resume and a_csv is not None and a_csv.exists() and ap_csv.exists():
         if not save_preds or (a_npz.exists() and ap_npz.exists()):
-            print(f"  [resume] A/A' seed={seed}: loaded checkpoint", flush=True)
             res_a = pd.read_csv(a_csv)
             res_ap = pd.read_csv(ap_csv)
-            preds_a = preds_ap = None
-            if save_preds:
-                za = np.load(a_npz)
-                zap = np.load(ap_npz)
-                preds_a = {
-                    m: {"y_true": za[f"{m}__y_true"], "y_prob": za[f"{m}__y_prob"],
-                        "amounts": za[f"{m}__amounts"]}
-                    for m in models
-                }
-                preds_ap = {
-                    m: {"y_true": zap[f"{m}__y_true"], "y_prob": zap[f"{m}__y_prob"],
-                        "amounts": zap[f"{m}__amounts"]}
-                    for m in models
-                }
-            return res_a, res_ap, preds_a, preds_ap
+            expected_a = "A: Leakage Trap (SMOTE Before Split)"
+            expected_ap = "A': Leakage Trap (Row-Identical Test)"
+            valid_a = (
+                "setup" in res_a.columns and "seed" in res_a.columns
+                and (res_a["setup"] == expected_a).all()
+                and (res_a["seed"] == seed).all()
+                and not res_a["pr_auc_ci_lo"].isna().any()
+            )
+            valid_ap = (
+                "setup" in res_ap.columns and "seed" in res_ap.columns
+                and (res_ap["setup"] == expected_ap).all()
+                and (res_ap["seed"] == seed).all()
+                and not res_ap["pr_auc_ci_lo"].isna().any()
+            )
+            if valid_a and valid_ap:
+                print(f"  [resume] A/A' seed={seed}: loaded checkpoint", flush=True)
+                preds_a = preds_ap = None
+                if save_preds:
+                    za = np.load(a_npz)
+                    zap = np.load(ap_npz)
+                    preds_a = {
+                        m: {"y_true": za[f"{m}__y_true"], "y_prob": za[f"{m}__y_prob"],
+                            "amounts": za[f"{m}__amounts"]}
+                        for m in models
+                    }
+                    preds_ap = {
+                        m: {"y_true": zap[f"{m}__y_true"], "y_prob": zap[f"{m}__y_prob"],
+                            "amounts": zap[f"{m}__amounts"]}
+                        for m in models
+                    }
+                return res_a, res_ap, preds_a, preds_ap
+            print(f"  [resume] A/A' seed={seed}: checkpoint invalid/stale, recomputing", flush=True)
 
     # Setup A: SMOTE + scaler on full data, then split (~50% fraud test set)
     splits_a = create_leaked_dataset(df, test_size=0.2, random_state=seed)
@@ -246,83 +262,6 @@ def run_experiment_setup_a_and_a_prime(
     )
 
 
-def run_experiment_setup_a(
-    df: pd.DataFrame,
-    models: List[str] = SUPPORTED_MODELS,
-    random_state: int = 42,
-    n_bootstrap: int = 200,
-    alert_rate: float = 0.005,
-) -> Dict[str, Any]:
-    """Setup A (single-seed convenience wrapper): SMOTE + scaler fit on full data before split."""
-    splits = create_leaked_dataset(df, test_size=0.2, random_state=random_state)
-    X_tr = splits["X_train"].to_numpy()
-    y_tr = splits["y_train"].to_numpy()
-    X_te = splits["X_test"].to_numpy()
-    y_te = splits["y_test"].to_numpy()
-    amounts_te = splits["amount_test"].to_numpy()  # NaN for synthetic rows
-
-    rows_preds = [
-        _run_one(
-            m, X_tr, y_tr, X_te, y_te, amounts_te,
-            "A: Leakage Trap (SMOTE Before Split)",
-            seed=random_state, n_bootstrap=n_bootstrap, alert_rate=alert_rate,
-        )
-        for m in models
-    ]
-    results, predictions = _collect(rows_preds, models)
-    return {"results": results, "predictions": predictions, "splits": splits}
-
-
-def run_experiment_setup_a_prime(
-    df: pd.DataFrame,
-    models: List[str] = SUPPORTED_MODELS,
-    random_state: int = 42,
-    n_bootstrap: int = 200,
-    alert_rate: float = 0.005,
-    setup_a_result: Optional[Dict[str, Any]] = None,
-) -> Dict[str, Any]:
-    """Setup A': same contaminated training as A, evaluated ONLY on the original
-    (non-synthetic) test rows, so test prevalence is the real ~0.17%.
-
-    Pass `setup_a_result` to reuse A's trained-model predictions (no retraining).
-    """
-    label = "A': Leakage Trap (Original Test Rows Only)"
-
-    if setup_a_result is not None:
-        splits = setup_a_result["splits"]
-        mask = splits["original_test_mask"]
-        results, predictions = [], {}
-        for m in models:
-            pred = setup_a_result["predictions"][m]
-            y_o, p_o, a_o = pred["y_true"][mask], pred["y_prob"][mask], pred["amounts"][mask]
-            base = calculate_metrics(y_o, p_o, alert_rate=alert_rate)
-            boot = bootstrap_fast(
-                y_o, p_o, n_bootstrap=n_bootstrap,
-                random_state=random_state, alert_rate=alert_rate,
-            )
-            results.append(_result_row(label, m, random_state, base, boot, len(y_o)))
-            predictions[m] = {"y_true": y_o, "y_prob": p_o, "amounts": a_o}
-        return {"results": pd.DataFrame(results), "predictions": predictions, "splits": splits}
-
-    splits = create_leaked_dataset(df, test_size=0.2, random_state=random_state)
-    mask = splits["original_test_mask"]
-    X_te = splits["X_test"].to_numpy()[mask]
-    y_te = splits["y_test"].to_numpy()[mask]
-    a_te = splits["amount_test"].to_numpy()[mask]
-    X_tr = splits["X_train"].to_numpy()
-    y_tr = splits["y_train"].to_numpy()
-
-    rows_preds = [
-        _run_one(
-            m, X_tr, y_tr, X_te, y_te, a_te, label,
-            seed=random_state, n_bootstrap=n_bootstrap, alert_rate=alert_rate,
-        )
-        for m in models
-    ]
-    results, predictions = _collect(rows_preds, models)
-    return {"results": results, "predictions": predictions, "splits": splits}
-
-
 # --------------------------------------------------------------------------
 # B and C: one task per seed, optionally parallel, with per-seed checkpoints
 # --------------------------------------------------------------------------
@@ -331,6 +270,30 @@ _B_LABEL = "B: Honest Split-First (SMOTE in Train Only)"
 _B0_LABEL = "B0: Honest Split-First (No SMOTE)"
 _C_LABEL = "C: Time-Ordered Split (SMOTE in Train)"
 _C0_LABEL = "C0: Time-Ordered Split (No SMOTE)"
+
+
+def _expected_label(kind: str) -> str:
+    return {
+        "b": _B_LABEL,
+        "b_nosmote": _B0_LABEL,
+        "c": _C_LABEL,
+        "c_nosmote": _C0_LABEL,
+    }[kind]
+
+
+def _is_valid_checkpoint(cached: pd.DataFrame, expected_setup: str, expected_seed: int) -> bool:
+    """Validate that a cached checkpoint CSV matches the expected setup, seed, and non-NaN CIs."""
+    if cached.empty:
+        return False
+    if "setup" not in cached.columns or "seed" not in cached.columns:
+        return False
+    if not (cached["setup"] == expected_setup).all():
+        return False
+    if not (cached["seed"] == expected_seed).all():
+        return False
+    if cached["pr_auc_ci_lo"].isna().any():
+        return False
+    return True
 
 
 def _run_seed(
@@ -353,10 +316,11 @@ def _run_seed(
         csv_path = partial_dir / f"{kind}_seed{seed}.csv"
         npz_path = partial_dir / f"{kind}_seed{seed}_preds.npz"
 
+    expected_setup = _expected_label(kind)
     if resume and csv_path is not None and csv_path.exists():
         if not save_preds or npz_path.exists():
             cached = pd.read_csv(csv_path)
-            if not cached["pr_auc_ci_lo"].isna().any():
+            if _is_valid_checkpoint(cached, expected_setup, seed):
                 print(f"  [resume] {kind.upper()} seed={seed}: loaded checkpoint", flush=True)
                 preds = None
                 if save_preds:
@@ -367,6 +331,7 @@ def _run_seed(
                         for m in models
                     }
                 return cached, preds
+            print(f"  [resume] {kind.upper()} seed={seed}: checkpoint invalid/stale, recomputing", flush=True)
 
     use_smote = not kind.endswith("nosmote")
     if kind.startswith("b"):
@@ -614,12 +579,24 @@ def evaluate_oof_cost_across_seeds(
     """Evaluate 10-seed financial cost using out-of-fold (OOF) threshold selection.
 
     For each seed and setup (B, B0, C, C0):
-    1. Generate 5-fold OOF probabilities on X_train (SMOTE inside each fold if SMOTE setup).
-    2. Pick the threshold minimizing total_cost on the full training OOF predictions.
+    1. Generate 5-fold OOF probabilities on X_train.
+       - B/B0: StratifiedKFold (shuffled) — labels are exchangeable after random split.
+       - C/C0: TimeSeriesSplit — labels are ordered by time; must not validate on past.
+       SMOTE is fit inside each fold (train portion only) when use_smote=True.
+    2. Pick the threshold minimising total_cost on the OOF-scored rows.
+       (For TimeSeriesSplit the first block never receives a validation prediction,
+       so only rows that actually got a score are used for threshold selection.)
     3. Train on 100% of X_train and evaluate Flag-Nothing, Default (0.50), and
        OOF-Selected threshold on X_test. Missed fraud cost = transaction Amount (USD).
+
+    Cost assumption
+    ---------------
+    ``cost_per_investigation`` ($15 by default) is charged **per false positive**
+    (a genuinely-innocent transaction flagged for manual review). True positives are
+    correctly identified fraud that would be blocked/refunded, so they carry no
+    extra review cost in this model.
     """
-    from sklearn.model_selection import StratifiedKFold
+    from sklearn.model_selection import StratifiedKFold, TimeSeriesSplit
 
     records = []
     seed0_curves: Dict[str, pd.DataFrame] = {}
@@ -643,10 +620,21 @@ def evaluate_oof_cost_across_seeds(
             y_te = splits["y_test"].to_numpy()
             amt_te = splits["amount_test"].to_numpy()
 
-            # 5-fold OOF probabilities on X_train
-            skf = StratifiedKFold(n_splits=n_splits, shuffle=True, random_state=seed)
+            # Choose fold strategy:
+            #   temporal setups → TimeSeriesSplit (preserve time order)
+            #   random setups   → StratifiedKFold (preserve class balance)
+            is_temporal = kind.startswith("c")
+            if is_temporal:
+                fold_iter = TimeSeriesSplit(n_splits=n_splits).split(X_tr)
+                scored = np.zeros(len(y_tr), dtype=bool)   # tracks rows with OOF predictions
+            else:
+                fold_iter = StratifiedKFold(
+                    n_splits, shuffle=True, random_state=seed
+                ).split(X_tr, y_tr)
+                scored = np.ones(len(y_tr), dtype=bool)    # all rows scored
+
             oof_prob = np.zeros(len(y_tr), dtype=float)
-            for tr_idx, val_idx in skf.split(X_tr, y_tr):
+            for tr_idx, val_idx in fold_iter:
                 X_f, y_f = X_tr[tr_idx], y_tr[tr_idx]
                 if use_smote:
                     X_f, y_f = SMOTE(random_state=seed).fit_resample(X_f, y_f)
@@ -658,9 +646,12 @@ def evaluate_oof_cost_across_seeds(
                 oof_prob[val_idx] = m_cv.predict_proba(
                     np.ascontiguousarray(X_tr[val_idx], dtype=np.float32)
                 )[:, 1]
+                if is_temporal:
+                    scored[val_idx] = True
 
             oof_df = financial_threshold_analysis(
-                y_tr, oof_prob, amt_tr, cost_per_investigation=cost_per_investigation
+                y_tr[scored], oof_prob[scored], amt_tr[scored],
+                cost_per_investigation=cost_per_investigation,
             )
             oof_th = float(oof_df.loc[oof_df["total_cost"].idxmin(), "threshold"])
 
