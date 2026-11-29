@@ -72,11 +72,13 @@ def plot_metric_inflation_barchart(
 
     setups_meta = [
         ("A:", "Setup A (Leaked, ~50% Fraud Test)", "#d9534f"),
-        ("A':", "Setup A' (Leaked, Real ~0.17% Test)", "#f0ad4e"),
-        ("B:", "Setup B (Honest Split-First)", "#0275d8"),
-        ("C:", "Setup C (Time-Ordered Split)", "#5cb85c"),
+        ("A':", "Setup A' (Leaked, Row-Identical Test)", "#f0ad4e"),
+        ("B0:", "Setup B0 (Honest, No SMOTE)", "#6c757d"),
+        ("B:", "Setup B (Honest, SMOTE in Train)", "#0275d8"),
+        ("C:", "Setup C (Time-Ordered, SMOTE)", "#5cb85c"),
     ]
 
+    width = 0.16
     for idx, (setup_prefix, label, color) in enumerate(setups_meta):
         subset = summary_df[summary_df["setup"].str.startswith(setup_prefix)]
         means, stds = [], []
@@ -86,7 +88,7 @@ def plot_metric_inflation_barchart(
             stds.append(float(np.nanstd(vals, ddof=1)) if len(vals) > 1 else 0.0)
         yerr = stds if any(s > 0 for s in stds) else None
 
-        offset = (idx - 1.5) * width
+        offset = (idx - 2.0) * width
         rects = ax.bar(
             x + offset, means, width, yerr=yerr, capsize=3,
             error_kw={"elinewidth": 1.2, "ecolor": "#333333"},
@@ -161,7 +163,7 @@ def plot_cost_threshold_curve(
         sel_row = cost_df.loc[idx]
         sel_th = sel_row["threshold"]
         sel_cost = sel_row["total_cost"]
-        th_label = f"Val-Selected Threshold ({sel_th:.2f} → Test ${sel_cost:,.0f})"
+        th_label = f"OOF-Selected Threshold ({sel_th:.2f} → Test ${sel_cost:,.0f})"
     else:
         sel_row = cost_df.loc[cost_df["total_cost"].idxmin()]
         sel_th = sel_row["threshold"]

@@ -1,4 +1,4 @@
-threshold,precision,recall,false_positives,false_negatives,true_positives,investigation_cost,fraud_loss,total_cost,fraud_prevented_dollars,val_selected
+threshold,precision,recall,false_positives,false_negatives,true_positives,investigation_cost,fraud_loss,total_cost,fraud_prevented_dollars,oof_selected
 0.01,0.003287058083015701,0.9894736842105263,28503,1,94,427545.0,1.18,427546.18,14765.130000000001,False
 0.0199,0.006123535676251331,0.968421052631579,14932,3,92,223980.0,10.1,223990.1,14756.21,False
 0.0298,0.008213746223564954,0.9157894736842105,10505,8,87,157575.0,1976.3500000000001,159551.35,12789.960000000001,False

@@ -7,6 +7,7 @@ from sklearn.preprocessing import RobustScaler
 
 from leakagelab.data import (
     create_leaked_dataset,
+    create_row_identical_leaked_dataset,
     load_creditcard_data,
     split_random_with_scaler,
     split_temporal_with_scaler,
@@ -126,3 +127,11 @@ def test_setup_a_prime_mask_is_realistic(sample_df):
     y_orig = leaked["y_test"].to_numpy()[mask]
     assert y_orig.mean() < 0.10, "Filtered original rows must have realistic fraud rate"
     assert len(y_orig) > 0
+
+
+def test_row_identical_leaked_matches_b_test_rows(sample_df):
+    """Setup A' row-identical split must test on the exact same rows as Setup B."""
+    ap = create_row_identical_leaked_dataset(sample_df, test_size=0.2, random_state=42)
+    b = split_random_with_scaler(sample_df, test_size=0.2, random_state=42)
+    np.testing.assert_array_equal(ap["y_test"].to_numpy(), b["y_test"].to_numpy())
+    np.testing.assert_allclose(ap["amount_test"].to_numpy(), b["amount_test"].to_numpy())

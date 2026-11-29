@@ -226,3 +226,54 @@ def create_leaked_dataset(
         "original_test_mask": is_original[idx_te],  # True = real transaction
         "scaler": scaler,
     }
+
+
+def create_row_identical_leaked_dataset(
+    df: pd.DataFrame,
+    test_size: float = 0.2,
+    random_state: int = 42,
+) -> Dict[str, object]:
+    """Setup A' (row-identical): SMOTE + RobustScaler on FULL data, evaluated on
+    the EXACT SAME test rows as Setup B (`split_random_with_scaler`).
+
+    The original test rows are excluded from training, while the synthetic SMOTE
+    points (interpolated across both train and test frauds) and full-data scaler
+    remain in training. This gives a true row-matched comparison against Setup B
+    with zero test-sample difference.
+    """
+    X_raw, y, raw_amount = _raw_features(df)
+    n_original = len(X_raw)
+
+    # Identical split indices as split_random_with_scaler
+    idx_train, idx_test = train_test_split(
+        np.arange(n_original), test_size=test_size, stratify=y, random_state=random_state
+    )
+
+    # Fit scaler on full data (leakage #1)
+    scaler = RobustScaler()
+    X_raw = X_raw.copy()
+    X_raw["Amount_scaled"] = scaler.fit_transform(X_raw[["Amount"]])
+    feat_cols = [c for c in X_raw.columns if c.startswith("V")] + ["Amount_scaled"]
+    X = X_raw[feat_cols]
+
+    # SMOTE on full data (leakage #2)
+    smote = SMOTE(random_state=random_state)
+    X_res, y_res = smote.fit_resample(X, y)
+    if hasattr(X_res, "to_numpy"):
+        X_res = X_res.to_numpy()
+    if hasattr(y_res, "to_numpy"):
+        y_res = y_res.to_numpy()
+    X_res = np.ascontiguousarray(X_res, dtype=np.float64)
+
+    # Train = original train rows + all synthetic SMOTE rows (exclude idx_test)
+    synth_idx = np.arange(n_original, len(y_res))
+    train_res_idx = np.concatenate([idx_train, synth_idx])
+
+    return {
+        "X_train": pd.DataFrame(X_res[train_res_idx], columns=feat_cols).reset_index(drop=True),
+        "X_test": pd.DataFrame(X_res[idx_test], columns=feat_cols).reset_index(drop=True),
+        "y_train": pd.Series(y_res[train_res_idx]).reset_index(drop=True),
+        "y_test": y.iloc[idx_test].reset_index(drop=True),
+        "amount_test": raw_amount.iloc[idx_test].reset_index(drop=True),
+        "scaler": scaler,
+    }

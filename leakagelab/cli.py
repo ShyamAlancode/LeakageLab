@@ -9,7 +9,7 @@ import pandas as pd
 from tabulate import tabulate
 
 from .data import load_creditcard_data
-from .experiments import run_full_audit, select_cost_threshold_on_validation
+from .experiments import evaluate_oof_cost_across_seeds, run_full_audit
 from .metrics import financial_threshold_analysis
 from .visualize import (
     plot_cost_threshold_curve,
@@ -93,11 +93,16 @@ def main():
             return f"{np.nanmean(vals):{fmt}} ± {np.nanstd(vals, ddof=1):{fmt}}"
         return f"{vals[0]:{fmt}}"
 
-    # ── Display table: mean ± std across seeds; CI + cap from the primary seed ─
+    # ── Display table: mean ± std across seeds; CIs averaged across all seeds ─
     display_rows = []
     for (setup, model), g in summary_df.groupby(["setup", "model"], sort=False):
-        r = g.iloc[0]  # primary seed: the only row with a bootstrap CI
+        r = g.iloc[0]
         pos_mean = int(round(g["test_frauds"].mean()))
+        pr_ci = _fmt_ci(float(g["pr_auc_ci_lo"].mean()), float(g["pr_auc_ci_hi"].mean()))
+        if r["budget_cap"] < 0.05:
+            rec_ci = "n/a (capped)"
+        else:
+            rec_ci = _fmt_ci(float(g["recall_ci_lo"].mean()), float(g["recall_ci_hi"].mean()))
         display_rows.append({
             "Setup": setup,
             "Model": model,
@@ -106,9 +111,9 @@ def main():
             "Accuracy": _mean_std(g["accuracy"], ".2f", 100) + "%",
             "ROC-AUC": _mean_std(g["roc_auc"], ".4f"),
             "PR-AUC": _mean_std(g["pr_auc"], ".4f"),
-            "PR-AUC 95%CI": _fmt_ci(r["pr_auc_ci_lo"], r["pr_auc_ci_hi"]),
+            "PR-AUC 95%CI": pr_ci,
             "Recall@Budget": _mean_std(g["recall_at_budget"], ".1f", 100) + "%",
-            "Recall 95%CI": _fmt_ci(r["recall_ci_lo"], r["recall_ci_hi"]),
+            "Recall 95%CI": rec_ci,
             "Prec@Budget": _mean_std(g["precision_at_budget"], ".1f", 100) + "%",
             "Cap": f"{r['budget_cap']*100:.1f}%",
         })
@@ -122,13 +127,13 @@ def main():
         f.write(table_md + "\n\n")
         f.write(
             "> **Positives & Prec@Budget ceiling**: with 283 alerts (0.50% budget), "
-            "Prec@Budget is bounded by `positives / 283` (33.6% for B vs 26.1% for C). "
+            "Prec@Budget is bounded by `positives / 283` (33.6% for B/B0/A' vs 26.1% for C/C0). "
             "Use `Recall@Budget` to compare B vs C.\n\n"
             "> **Cap**: maximum achievable recall given the budget (alerts / test frauds). "
-            "In Setup A (~50% fraud test set), flagging 0.50% of rows caps Recall@Budget at ~1.0%.\n\n"
-            f"> **± values** are the std of point estimates across seeds (training/split noise; "
-            "note C has a fixed test split while B varies test splits too). "
-            f"**95% CIs** are test-set bootstrap intervals from the first seed ({seeds[0]}) only.\n"
+            "In Setup A (~50% fraud test set), flagging 0.50% of rows caps Recall@Budget at ~1.0%, "
+            "so its Recall CI is `n/a (capped)`.\n\n"
+            "> **± values** are the std of point estimates across seeds (note C/C0 use a fixed test split while B/B0/A' vary test splits too). "
+            "**95% CIs** are test-set bootstrap intervals averaged across all seeds.\n"
         )
 
     display_df.to_csv(out_dir / "results_table.csv", index=False)
@@ -136,37 +141,24 @@ def main():
     print("\nAUDIT SUMMARY RESULTS:")
     print(table_md)
 
-    # ── Financial cost analysis: B and C, LightGBM (val-selected threshold) ───
-    cost_summaries = {}
-    for setup_key, kind, label in [("setup_b", "b", "B"), ("setup_c", "c", "C")]:
-        preds = audit[setup_key]["predictions"]
-        if "lightgbm" in preds:
-            p = preds["lightgbm"]
-            val_th = select_cost_threshold_on_validation(
-                df, kind, "lightgbm", seed=seeds[0],
-                cost_per_investigation=args.cost_per_alert,
-            )
-            cost_df = financial_threshold_analysis(
-                p["y_true"], p["y_prob"], p["amounts"],
-                cost_per_investigation=args.cost_per_alert,
-            )
-            cost_df["val_selected"] = False
-            val_idx = (cost_df["threshold"] - val_th).abs().idxmin()
-            cost_df.loc[val_idx, "val_selected"] = True
-            cost_df.to_csv(out_dir / f"financial_cost_curve_lgbm_setup{label}.csv", index=False)
+    # ── Financial cost analysis: 10-seed OOF threshold selection (LightGBM) ───
+    print("\nRunning 10-seed OOF financial cost analysis (LightGBM)...", flush=True)
+    cost_all_df, seed0_curves = evaluate_oof_cost_across_seeds(
+        df, seeds=seeds, model_name="lightgbm", n_splits=5,
+        cost_per_investigation=args.cost_per_alert,
+    )
+    cost_all_df.to_csv(out_dir / "cost_summary_per_seed.csv", index=False)
 
-            flag_nothing_loss = float(np.nansum(p["amounts"][p["y_true"] == 1]))
-            def_idx = (cost_df["threshold"] - 0.5).abs().idxmin()
-            cost_summaries[label] = {
-                "flag_nothing": flag_nothing_loss,
-                "val_th": float(cost_df.loc[val_idx, "threshold"]),
-                "val_cost": float(cost_df.loc[val_idx, "total_cost"]),
-                "def_cost": float(cost_df.loc[def_idx, "total_cost"]),
-            }
+    for kind, label in [("b", "B"), ("c", "C")]:
+        if kind in seed0_curves:
+            cdf = seed0_curves[kind]
+            cdf.to_csv(out_dir / f"financial_cost_curve_lgbm_setup{label}.csv", index=False)
+            oof_row = cdf[cdf["oof_selected"]].iloc[0]
+            fn_loss = float(cost_all_df[cost_all_df["kind"] == kind].iloc[0]["flag_nothing_loss"])
             plot_cost_threshold_curve(
-                cost_df,
-                total_fraud_loss=flag_nothing_loss,
-                val_threshold=val_th,
+                cdf,
+                total_fraud_loss=fn_loss,
+                val_threshold=float(oof_row["threshold"]),
                 setup_label=f"Setup {label}",
                 cost_per_investigation=args.cost_per_alert,
                 output_path=figures_dir / f"cost_threshold_curve_{label}.png",
@@ -193,8 +185,8 @@ def main():
 
     baseline = summary_df[summary_df["setup"].str.startswith("Baseline")].iloc[0]
 
-    # Finding 1: per-seed paired leakage gaps (A' - B) for all models
-    print("1. SMOTE-before-split leakage (per-seed paired A' minus B PR-AUC):")
+    # Finding 1: row-identical per-seed paired leakage gaps (A' - B) for all models
+    print("1. Pre-split leakage (row-identical per-seed paired A' minus B PR-AUC):")
     for m_name in ["logistic_regression", "random_forest", "lightgbm"]:
         sub_ap = _subset("A':", m_name).set_index("seed")["pr_auc"]
         sub_b = _subset("B:", m_name).set_index("seed")["pr_auc"]
@@ -208,47 +200,42 @@ def main():
         elif len(gaps) == 1:
             print(f"   - {m_name:<20}: A'={sub_ap.iloc[0]:.3f} vs B={sub_b.iloc[0]:.3f} | gap = {gaps[0]:+.1f} pts")
 
-    # Finding 2: temporal drift (multi-seed means, CIs from primary seed)
+    # Finding 2: No-SMOTE vs SMOTE control (B0 vs B, C0 vs C)
+    print("2. No-SMOTE control (B0 vs B and C0 vs C PR-AUC):")
+    for m_name in ["logistic_regression", "random_forest", "lightgbm"]:
+        b0 = _subset("B0:", m_name)["pr_auc"].mean()
+        b1 = _subset("B:", m_name)["pr_auc"].mean()
+        c0 = _subset("C0:", m_name)["pr_auc"].mean()
+        c1 = _subset("C:", m_name)["pr_auc"].mean()
+        print(f"   - {m_name:<20}: B0={b0:.3f} -> B(SMOTE)={b1:.3f} | C0={c0:.3f} -> C(SMOTE)={c1:.3f}")
+
+    # Finding 3: temporal split (underpowered on 48h window)
     sub_b_lgb = _subset("B:", "lightgbm")
     sub_c_lgb = _subset("C:", "lightgbm")
     if len(sub_b_lgb) and len(sub_c_lgb):
         b_mean, c_mean = sub_b_lgb["pr_auc"].mean(), sub_c_lgb["pr_auc"].mean()
-        b0, c0 = sub_b_lgb.iloc[0], sub_c_lgb.iloc[0]
-        ci_overlap_bc = not (b0["pr_auc_ci_lo"] > c0["pr_auc_ci_hi"] or
-                              c0["pr_auc_ci_lo"] > b0["pr_auc_ci_hi"])
         print(
-            f"2. Time-ordered vs random split (LightGBM): mean PR-AUC changed by "
-            f"{(c_mean - b_mean)*100:+.1f} pts (B={b_mean:.3f} vs C={c_mean:.3f}). "
-            f"{'Seed-42 CIs overlap heavily — no significant temporal degradation detected.' if ci_overlap_bc else 'CIs do not overlap.'}"
+            f"3. Time-ordered vs random split (LightGBM): mean PR-AUC {b_mean:.3f} (B) vs {c_mean:.3f} (C) "
+            f"({(c_mean - b_mean)*100:+.1f} pts). With 1 split, 74 frauds, and 48h span, this dataset cannot answer long-term drift."
         )
 
-    # Finding 3: accuracy trap
+    # Finding 4: accuracy trap
     if len(sub_b_lgb):
         b_acc = sub_b_lgb["accuracy"].mean()
         print(
-            f"3. Accuracy trap: LightGBM B mean accuracy={b_acc*100:.2f}% vs "
-            f"all-genuine baseline={baseline['accuracy']*100:.2f}%. "
-            f"The baseline catches 0% of fraud at higher accuracy."
+            f"4. Accuracy trap: LightGBM B mean accuracy={b_acc*100:.2f}% vs "
+            f"all-genuine baseline={baseline['accuracy']*100:.2f}% (0% fraud caught)."
         )
 
-    # Finding 4: recall@budget and positives ceiling
-    if len(sub_b_lgb) and len(sub_c_lgb):
+    # Finding 5: 10-seed OOF cost analysis
+    print(f"5. Financial cost (${args.cost_per_alert:.0f}/alert, missed fraud = tx Amount USD, 5-fold OOF threshold across {len(seeds)} seeds):")
+    for setup_lbl, grp in cost_all_df.groupby("setup", sort=False):
         print(
-            f"4. Alert budget ({args.alert_rate*100:.2f}%): LightGBM Recall@Budget = "
-            f"{sub_b_lgb['recall_at_budget'].mean()*100:.1f}% (B, {int(sub_b_lgb['test_frauds'].mean())} frauds) vs "
-            f"{sub_c_lgb['recall_at_budget'].mean()*100:.1f}% (C, {int(sub_c_lgb['test_frauds'].mean())} frauds). "
-            f"Prec@Budget ceilings differ (33.6% vs 26.1%) due to test fraud counts."
+            f"   - {setup_lbl:<28}: Flag-Nothing=${grp['flag_nothing_loss'].mean():,.0f} ± ${grp['flag_nothing_loss'].std(ddof=1):,.0f} | "
+            f"Default(0.50)=${grp['default_050_cost'].mean():,.0f} ± ${grp['default_050_cost'].std(ddof=1):,.0f} | "
+            f"OOF-Sel=${grp['oof_test_cost'].mean():,.0f} ± ${grp['oof_test_cost'].std(ddof=1):,.0f} "
+            f"(th={grp['oof_threshold'].mean():.2f})"
         )
-
-    # Finding 5: validation-selected cost analysis ($15/alert assumption)
-    if cost_summaries:
-        print(f"5. Financial cost analysis (${args.cost_per_alert:.0f}/alert assumption, threshold picked on train validation slice):")
-        for lbl, cs in cost_summaries.items():
-            print(
-                f"   - Setup {lbl} (seed {seeds[0]}): Flag-Nothing=${cs['flag_nothing']:,.0f} | "
-                f"Default(0.50)=${cs['def_cost']:,.0f} | "
-                f"Val-Selected({cs['val_th']:.2f})=${cs['val_cost']:,.0f}"
-            )
 
     print("=" * 80)
     print(f"Outputs saved to: {out_dir.resolve()}")
