@@ -24,7 +24,7 @@ Full 22-row breakdown (including `Setup A` with its artificial `50%`-fraud test 
 | **A′: Matched-Size Row-Identical Leak** | LightGBM (tuned) | 10 | 95 | 0.9999 ± 0.0000 | 0.9264 ± 0.0173 | [0.881, 0.963] | 99.9 ± 0.3% | 33.4 ± 0.2% |
 | **B0: Honest Split-First (No SMOTE)** | Logistic Regression | 10 | 95 | 0.9752 ± 0.0095 | 0.7427 ± 0.0230 | [0.649, 0.829] | 85.4 ± 2.9% | 28.6 ± 0.9% |
 | **B0: Honest Split-First (No SMOTE)** | Random Forest | 10 | 95 | 0.9742 ± 0.0061 | 0.8311 ± 0.0270 | [0.756, 0.900] | 84.8 ± 2.8% | 28.3 ± 0.9% |
-| **B0: Honest Split-First (No SMOTE)** | LightGBM (tuned) | 10 | 95 | 0.9809 ± 0.0063 | **0.8479 ± 0.0205** | [0.774, 0.914] | 87.5 ± 1.9% | 29.3 ± 0.5% |
+| **B0: Honest Split-First (No SMOTE)** | LightGBM (tuned) | 10 | 95 | 0.9809 ± 0.0063 | 0.8479 ± 0.0205 | [0.774, 0.914] | 87.5 ± 1.9% | 29.3 ± 0.5% |
 | **B: Honest Split-First (SMOTE in Train)** | Logistic Regression | 10 | 95 | 0.9770 ± 0.0063 | 0.7179 ± 0.0220 | [0.616, 0.816] | 84.8 ± 2.6% | 28.3 ± 0.8% |
 | **B: Honest Split-First (SMOTE in Train)** | Random Forest | 10 | 95 | 0.9813 ± 0.0055 | 0.7938 ± 0.0280 | [0.711, 0.873] | 85.8 ± 1.7% | 28.7 ± 0.5% |
 | **B: Honest Split-First (SMOTE in Train)** | LightGBM (tuned) | 10 | 95 | 0.9759 ± 0.0067 | 0.8328 ± 0.0235 | [0.758, 0.901] | 87.2 ± 2.2% | 29.2 ± 0.7% |
