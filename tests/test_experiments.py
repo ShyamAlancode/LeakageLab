@@ -139,3 +139,43 @@ def test_oof_cost_smote_stays_inside_folds_and_sensitivity(small_temporal_df):
     # Verify sensitivity scenarios ($5, $15, $50 fp_only + $15 all_alerts)
     combos = set(zip(sens_df["cost_per_alert"], sens_df["cost_mode"]))
     assert combos == {(5.0, "fp_only"), (15.0, "fp_only"), (50.0, "fp_only"), (15.0, "all_alerts")}
+
+
+def test_lgbm_tuner_receives_pre_smote_data_in_b_and_c(small_temporal_df, monkeypatch):
+    """tune_lightgbm_on_inner_val must receive original pre-SMOTE training rows, not 50%-SMOTE rows."""
+    import leakagelab.experiments as exp_mod
+
+    seen_calls = []
+
+    def _spy_tuner(X_train, y_train, is_temporal=False, random_state=42):
+        seen_calls.append((len(y_train), float(np.mean(y_train)), is_temporal))
+        return {"n_estimators": 10, "learning_rate": 0.05, "num_leaves": 7, "min_child_samples": 10, "reg_lambda": 1.0}
+
+    monkeypatch.setattr(exp_mod, "tune_lightgbm_on_inner_val", _spy_tuner)
+
+    _, tr0, te0 = exp_mod._build_kfold_splits(small_temporal_df, n_splits=5, n_repeats=1, max_folds=1)[0]
+    exp_mod._run_seed(
+        "b", small_temporal_df, seed=0, models=["lightgbm"], n_bootstrap=5,
+        alert_rate=0.01, train_frac=0.8, save_preds=False, partial_dir=None,
+        resume=False, idx_train=tr0, idx_test=te0,
+    )
+    exp_mod._run_seed(
+        "c", small_temporal_df, seed=42, models=["lightgbm"], n_bootstrap=5,
+        alert_rate=0.01, train_frac=0.8, save_preds=False, partial_dir=None,
+        resume=False,
+    )
+
+    assert len(seen_calls) == 2
+    for n_rows, pos_rate, _ in seen_calls:
+        assert n_rows == 320, f"Expected 320 pre-SMOTE rows, got {n_rows}"
+        assert pos_rate < 0.10, f"Expected pre-SMOTE minority rate (<10%), got {pos_rate:.2f}"
+    assert seen_calls[0][2] is False
+    assert seen_calls[1][2] is True
+
+
+def test_config_tag_changes_with_tuning_version():
+    from leakagelab.experiments import _config_tag
+
+    t1 = _config_tag(["lightgbm"], n_bootstrap=200, alert_rate=0.005, tuning_version="v1")
+    t2 = _config_tag(["lightgbm"], n_bootstrap=200, alert_rate=0.005, tuning_version="v2")
+    assert t1 != t2

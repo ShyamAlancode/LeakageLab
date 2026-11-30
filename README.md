@@ -5,7 +5,7 @@
 
 > **TL;DR:**
 > 1. **Pre-split SMOTE inflates tree PR-AUC by +9.4 to +13.4 pts** even when test rows and training sizes are matched (`A′ − B`), while global scaling leakage alone adds ~**0.0 pts** (`A′-Scaler − B`).
-> 2. **SMOTE is unnecessary—and often hurts—once models are properly evaluated and tuned:** on `10` `RepeatedStratifiedKFold (5×2)` folds, plain training (`B0`) beats SMOTE (`B`) for Logistic Regression (`+2.5` pts), Random Forest (`+3.7` pts), and inner-val-tuned LightGBM (`+1.4` pts; `0.8479` vs `0.8336`).
+> 2. **SMOTE hurts LR and RF on random k-folds and is not needed for tuned LightGBM:** on `10` `RepeatedStratifiedKFold (5×2)` folds, plain training (`B0`) beats SMOTE (`B`) for Logistic Regression (`+2.5` pts) and Random Forest (`+3.7` pts), and matches or edges inner-val-tuned LightGBM (`+1.5 ± 2.2` pts, `95% CI [-0.1, +3.1]`; `0.8479` vs `0.8328`).
 > 3. **Cost-optimal thresholding without SMOTE (`B0`)** saves `$305 ± $255` over SMOTE (`B`) at `$15`/false positive (`9/10` folds) and avoids severe default-`0.50` over-alerting.
 
 A reproducible evaluation audit quantifying how common preprocessing, metric, and validation shortcuts distort credit-card fraud scores on the ULB dataset (`284,807` raw rows; `283,726` after dropping `1,081` exact duplicates, `473` frauds). **This is an evaluation audit, not a production fraud-detection system.**
@@ -21,19 +21,19 @@ Full 22-row breakdown (including `Setup A` with its artificial `50%`-fraud test 
 | **Baseline: Flag Nothing** | — | 1 | 95 | 0.5000 | 0.0017 | — | 0.0% | 0.0% |
 | **A′: Matched-Size Row-Identical Leak** | Logistic Regression | 10 | 95 | 0.9861 ± 0.0052 | 0.7228 ± 0.0245 | [0.622, 0.821] | 85.2 ± 3.0% | 28.5 ± 1.0% |
 | **A′: Matched-Size Row-Identical Leak** | Random Forest | 10 | 95 | 0.9997 ± 0.0003 | 0.9282 ± 0.0332 | [0.876, 0.972] | 99.1 ± 0.9% | 33.1 ± 0.2% |
-| **A′: Matched-Size Row-Identical Leak** | LightGBM (tuned) | 10 | 95 | 0.9999 ± 0.0000 | 0.9278 ± 0.0147 | [0.883, 0.964] | 99.9 ± 0.3% | 33.4 ± 0.2% |
+| **A′: Matched-Size Row-Identical Leak** | LightGBM (tuned) | 10 | 95 | 0.9999 ± 0.0000 | 0.9264 ± 0.0173 | [0.881, 0.963] | 99.9 ± 0.3% | 33.4 ± 0.2% |
 | **B0: Honest Split-First (No SMOTE)** | Logistic Regression | 10 | 95 | 0.9752 ± 0.0095 | 0.7427 ± 0.0230 | [0.649, 0.829] | 85.4 ± 2.9% | 28.6 ± 0.9% |
 | **B0: Honest Split-First (No SMOTE)** | Random Forest | 10 | 95 | 0.9742 ± 0.0061 | 0.8311 ± 0.0270 | [0.756, 0.900] | 84.8 ± 2.8% | 28.3 ± 0.9% |
 | **B0: Honest Split-First (No SMOTE)** | LightGBM (tuned) | 10 | 95 | 0.9809 ± 0.0063 | **0.8479 ± 0.0205** | [0.774, 0.914] | 87.5 ± 1.9% | 29.3 ± 0.5% |
 | **B: Honest Split-First (SMOTE in Train)** | Logistic Regression | 10 | 95 | 0.9770 ± 0.0063 | 0.7179 ± 0.0220 | [0.616, 0.816] | 84.8 ± 2.6% | 28.3 ± 0.8% |
 | **B: Honest Split-First (SMOTE in Train)** | Random Forest | 10 | 95 | 0.9813 ± 0.0055 | 0.7938 ± 0.0280 | [0.711, 0.873] | 85.8 ± 1.7% | 28.7 ± 0.5% |
-| **B: Honest Split-First (SMOTE in Train)** | LightGBM (tuned) | 10 | 95 | 0.9760 ± 0.0068 | 0.8336 ± 0.0237 | [0.758, 0.901] | 87.3 ± 2.2% | 29.2 ± 0.6% |
+| **B: Honest Split-First (SMOTE in Train)** | LightGBM (tuned) | 10 | 95 | 0.9759 ± 0.0067 | 0.8328 ± 0.0235 | [0.758, 0.901] | 87.2 ± 2.2% | 29.2 ± 0.7% |
 | **C0: Time-Ordered (No SMOTE)** | LightGBM (tuned) | 10 | 74 | 0.9841 ± 0.0000 | 0.7830 ± 0.0000 | [0.684, 0.875] | 82.4 ± 0.0% | 21.6 ± 0.0% |
-| **C: Time-Ordered (SMOTE in Train)** | LightGBM (tuned) | 10 | 74 | 0.9792 ± 0.0017 | 0.7703 ± 0.0047 | [0.677, 0.859] | 79.6 ± 0.4% | 20.8 ± 0.1% |
+| **C: Time-Ordered (SMOTE in Train)** | LightGBM (tuned) | 10 | 74 | 0.9733 ± 0.0016 | 0.7953 ± 0.0018 | [0.706, 0.878] | 84.2 ± 1.6% | 22.0 ± 0.4% |
 
 > **Why we lead with `A′` instead of `A`:** In Setup `A` (SMOTE before split, evaluated on the mixed synthetic/real test set), LightGBM reaches **0.9999 PR-AUC**—but that number is dominated by turning the test set into ~`50%` fraud (`56,651` positives), where a random classifier already scores `0.50` PR-AUC. Setup `A′` strips out that prevalence illusion by evaluating on the **exact same original test rows** as `B`, with synthetic training counts subsampled to match `B`.
 >
-> **CV & Tuning Schemes:** `A′`, `A′-Scaler`, `B0`, and `B` use `RepeatedStratifiedKFold(n_splits=5, n_repeats=2, random_state=42)` (2 disjoint 5-fold passes over all `283,726` rows). LightGBM is tuned on an inner `20%` validation slice of `X_train` (stratified for `A`–`B`; chronological last `20%` for `C`/`C0`).
+> **CV & Tuning Schemes:** `A′`, `A′-Scaler`, `B0`, and `B` use `RepeatedStratifiedKFold(n_splits=5, n_repeats=2, random_state=42)` (2 disjoint 5-fold passes over all `283,726` rows). LightGBM is tuned **once per fold on original pre-SMOTE `X_train`** using an inner `20%` validation slice (stratified for `A`–`B`; chronological last `20%` for `C`/`C0`), and the selected config is reused across matched setups (`A`, `A′`, `A′-Scaler`, `B`, `B0`; and `C`, `C0`).
 
 ---
 
@@ -45,7 +45,7 @@ Each fold of `A′` and `A′-Scaler` shares the **exact same test rows** and **
 | Model | `A′` PR-AUC | `A′-Scaler` PR-AUC | `B` PR-AUC | Full Leak (`A′ − B`) | Scaler-Only (`A′-Scaler − B`) |
 |---|---:|---:|---:|---:|---:|
 | **Logistic Regression** | 0.7228 | 0.7178 | 0.7179 | **+0.5 ± 0.6 pts** `[+0.1, +0.9]` | `0.0 ± 0.0 pts` `[-0.0, +0.0]` |
-| **LightGBM** | 0.9278 | 0.8332 | 0.8336 | **+9.4 ± 2.5 pts** `[+7.6, +11.2]` | `0.0 ± 0.6 pts` `[-0.4, +0.4]` |
+| **LightGBM** | 0.9264 | 0.8329 | 0.8328 | **+9.4 ± 2.2 pts** `[+7.8, +10.9]` | `0.0 ± 0.4 pts` `[-0.3, +0.3]` |
 | **Random Forest** | 0.9282 | 0.7943 | 0.7938 | **+13.4 ± 2.8 pts** `[+11.5, +15.4]` | `+0.1 ± 0.2 pts` `[-0.1, +0.2]` |
 
 - **SMOTE before the split drives the entire gap:** Scaler-only leakage (`A′-Scaler − B`) is essentially zero across all three models (`|Δ| ≤ 0.1` pts), while pre-split SMOTE adds `+9.4` pts to LightGBM and `+13.4` pts to Random Forest—consistent with [Roth (2026)](https://arxiv.org/abs/2604.04199), which reports that memorization leakage scales with model capacity while scaling leakage is negligible.
@@ -54,13 +54,10 @@ Each fold of `A′` and `A′-Scaler` shares the **exact same test rows** and **
 ![Precision-Recall Curve Comparison](outputs/figures/pr_curves_comparison.png)
 
 ### 2. No-SMOTE Control (`B0` vs `B` and `C0` vs `C`) & LightGBM Tuning
-Once LightGBM's bin-sampling artifact (`bin_construct_sample_cnt=200000` subsampling `227k–510k` train rows, fixed at `10_000_000`) and unregularized defaults are addressed via inner-validation tuning:
-- **Random k-fold (`B0 − B`, 10 folds):** Plain training (`B0`) beats SMOTE (`B`) across **all three models**:
-  - Logistic Regression: **`+2.5 ± 1.4 pts`** (`95% CI [+1.5, +3.5]`, `B0` better in `10/10` folds)
-  - Random Forest: **`+3.7 ± 3.4 pts`** (`95% CI [+1.3, +6.2]`, `B0` better in `9/10` folds)
-  - LightGBM (inner-val tuned): **`+1.4 ± 2.1 pts`** (`95% CI [-0.1, +3.0]`, `B0` better in `6/10` folds; `0.8479` vs `0.8336`)
+Once LightGBM's bin-sampling artifact (`bin_construct_sample_cnt=200000` subsampling `227k–510k` train rows, fixed at `10_000_000`) and unregularized defaults are addressed via pre-SMOTE inner-validation tuning:
+- **Random k-fold (`B0 − B`, 10 folds):** Plain training (`B0`) beats SMOTE (`B`) for Logistic Regression (**`+2.5 ± 1.4 pts`**, `95% CI [+1.5, +3.5]`, `10/10` folds) and Random Forest (**`+3.7 ± 3.4 pts`**, `95% CI [+1.3, +6.2]`, `9/10` folds). For pre-SMOTE-tuned LightGBM, `B0` averages `+1.5 ± 2.2 pts` (`7/10` folds, `95% CI [-0.1, +3.1]`; `0.8479` vs `0.8328`) — essentially a statistical tie on random splits, eliminating the earlier "+18 pt SMOTE rescue" artifact.
 - **Why default GBDTs looked weak without SMOTE:** Unregularized `LGBMClassifier(n_estimators=100, num_leaves=31, min_child_samples=20)` (`0.5874` on `B0` seed `42`) and default `HistGradientBoostingClassifier` (`0.6215` on `B0` seed `42`, `0.4995` on `C0`) both overfit on `0.17%` imbalance. Regularization (`num_leaves=15, min_child_samples=50, reg_lambda=5, lr=0.03, n_estimators=500`) brings no-SMOTE LightGBM to **`0.8479`** in `B0` and **`0.7830`** in `C0` (while `scale_pos_weight` collapsed PR-AUC to `0.0706` in `B0` and `0.0903` in `C0`).
-- **Single chronological test window (`C0` vs `C`, `74` frauds):** Tuned LightGBM without SMOTE (`0.7830`) also beats SMOTE (`0.7703`), whereas SMOTE scores slightly higher for LR (`0.7692` vs `0.7403`) and RF (`0.8082` vs `0.7851`). Because `C`/`C0` share one fixed chronological test split (`74` frauds), their effective sample size is **one test window**.
+- **Single chronological test window (`C0` vs `C`, `74` frauds):** On this single test window, SMOTE scores slightly higher across all three models: LR (`0.7692` vs `0.7403`), RF (`0.8082` vs `0.7851`), and LightGBM (`0.7953` vs `0.7830`). Because `C`/`C0` share one fixed chronological test split (`74` frauds), their effective sample size is **one test window**.
 
 ### 3. Accuracy Trap & 48-Hour Temporal Window
 - **Accuracy trap:** LightGBM `B` achieves **99.70% accuracy**, yet the **Flag Nothing** baseline already scores **99.83%** while catching **0.0%** of fraud (`PR-AUC = 0.0017`).
@@ -70,7 +67,7 @@ Once LightGBM's bin-sampling artifact (`bin_construct_sample_cnt=200000` subsamp
 
 ## Financial Cost Analysis & Sensitivity (LightGBM Only)
 
-To avoid test-set threshold leakage, thresholds are selected via **5-fold out-of-fold (OOF) predictions on `X_train`** (`StratifiedKFold` for `B`/`B0`; `TimeSeriesSplit` for `C`/`C0`, scoring only validation-covered rows). Cost analysis covers **LightGBM only** with fixed tuned hyperparameters (`n_estimators=500, learning_rate=0.03, num_leaves=15, min_child_samples=50, reg_lambda=5.0`). Missed fraud cost = transaction `Amount` (USD).
+To avoid test-set threshold leakage, thresholds are selected via **5-fold out-of-fold (OOF) predictions on `X_train`** (`StratifiedKFold` for `B`/`B0`; `TimeSeriesSplit` for `C`/`C0`, scoring only validation-covered rows). Cost analysis covers **LightGBM only** with fixed regularized hyperparameters (`n_estimators=500, learning_rate=0.03, num_leaves=15, min_child_samples=50, reg_lambda=5.0`), chosen as the configuration consistently selected by pre-SMOTE inner-validation tuning. Missed fraud cost = transaction `Amount` (USD).
 
 | Cost Scenario | Setup | Flag Nothing | Default (`0.50`) | OOF-Selected Mean ± Std (Median) |
 |---|---|---:|---:|---:|
@@ -85,7 +82,7 @@ To avoid test-set threshold leakage, thresholds are selected via **5-fold out-of
 | **`$15` / false positive** | `C` (SMOTE) | `$7,728` | `$3,791` | **`$2,635 ± $489`** (med `$2,436`, `th=0.84`) |
 | **`$15` / false positive** | `C0` (No SMOTE) | `$7,728` | `$3,984` | `$2,759 ± $0` (med `$2,759`, `th=0.18`) |
 
-At `$15`/false positive on the 10 `B`/`B0` k-folds, **no-SMOTE (`B0`) is cheaper than SMOTE (`B`) in `9/10` folds** (`$3,033` vs `$3,338`; `B − B0 = +$305 ± $255`). Full sensitivity CSV (`B`, `B0`, `C`, `C0` across all 4 scenarios) is in [outputs/cost_sensitivity.csv](outputs/cost_sensitivity.csv).
+At `$15`/false positive, **paired by fold across the 10 `B`/`B0` k-folds**, no-SMOTE (`B0`) is cheaper than SMOTE (`B`) in **`9/10` folds** with a paired difference of **`B − B0 = +$305 ± $255`** (small relative to the across-fold `±$1,500` sample spread, but consistent). On the single chronological test window (`C` vs `C0`), the paired difference is **`C − C0 = -$124 ± $489`** (effectively a tie). Full sensitivity CSV (`B`, `B0`, `C`, `C0` across all 4 scenarios) is in [outputs/cost_sensitivity.csv](outputs/cost_sensitivity.csv).
 
 | Setup B Cost Curve (Fold 0) | Setup C Cost Curve (Seed 42) |
 |---|---|

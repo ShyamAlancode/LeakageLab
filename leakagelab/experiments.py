@@ -95,6 +95,7 @@ def _run_one(
     do_bootstrap: bool = True,
     is_temporal: bool = False,
     tune_lgbm: bool = True,
+    lgbm_params: Optional[Dict[str, Any]] = None,
 ) -> Tuple[Dict[str, Any], Dict[str, np.ndarray]]:
     """Train one model, compute metrics. Returns (result_row, predictions)."""
     t0 = time.perf_counter()
@@ -103,12 +104,15 @@ def _run_one(
     X_te = np.ascontiguousarray(X_test, dtype=np.float32)
     y_te = np.asarray(y_test, dtype=int)
 
-    lgbm_params: Dict[str, Any] = {}
-    if model_name.lower() == "lightgbm" and tune_lgbm:
-        lgbm_params = tune_lightgbm_on_inner_val(
-            X_tr, y_tr, is_temporal=is_temporal, random_state=seed
-        )
-    model = get_model(model_name, random_state=seed, **lgbm_params)
+    resolved_lgbm_params: Dict[str, Any] = {}
+    if model_name.lower() == "lightgbm":
+        if lgbm_params is not None:
+            resolved_lgbm_params = dict(lgbm_params)
+        elif tune_lgbm:
+            resolved_lgbm_params = tune_lightgbm_on_inner_val(
+                X_tr, y_tr, is_temporal=is_temporal, random_state=seed
+            )
+    model = get_model(model_name, random_state=seed, **resolved_lgbm_params)
 
     t_fit = time.perf_counter()
     model.fit(X_tr, y_tr)
@@ -171,11 +175,15 @@ def _build_kfold_splits(
     return folds
 
 
+_TUNING_VERSION = "pre_smote_v1"
+
+
 def _config_tag(
     models: List[str],
     n_bootstrap: int,
     alert_rate: float,
     train_frac: float = 0.8,
+    tuning_version: str = _TUNING_VERSION,
 ) -> str:
     """Short deterministic hash of experiment & model hyperparameters for cache filenames."""
     model_params = {m: get_model(m).get_params() for m in models}
@@ -185,6 +193,7 @@ def _config_tag(
             "n_bootstrap": n_bootstrap,
             "alert_rate": alert_rate,
             "train_frac": train_frac,
+            "tuning_version": tuning_version,
             "params": model_params,
         },
         sort_keys=True,
@@ -257,6 +266,17 @@ def _run_seed_a(
                 return res_a, res_ap, res_aps, preds_a, preds_ap, preds_aps
             print(f"  [resume] A/A'/A'-Scaler fold={seed}: checkpoint invalid/stale, recomputing", flush=True)
 
+    # Tune LightGBM once per fold on honest pre-SMOTE original training rows
+    lgbm_params: Optional[Dict[str, Any]] = None
+    if any(m.lower() == "lightgbm" for m in models):
+        base_split = split_from_indices_with_scaler(df, idx_train, idx_test)
+        lgbm_params = tune_lightgbm_on_inner_val(
+            base_split["X_train"].to_numpy(),
+            base_split["y_train"].to_numpy(),
+            is_temporal=False,
+            random_state=seed,
+        )
+
     # Setup A: SMOTE + scaler on full data, then split (~50% fraud test set)
     splits_a = create_leaked_dataset(df, test_size=0.2, random_state=42 + seed)
     rows_a, preds_a = [], {}
@@ -268,7 +288,7 @@ def _run_seed_a(
             splits_a["amount_test"].to_numpy(),
             _A_LABEL,
             seed=seed, n_bootstrap=n_bootstrap, alert_rate=alert_rate,
-            do_bootstrap=True, is_temporal=False,
+            do_bootstrap=True, is_temporal=False, lgbm_params=lgbm_params,
         )
         rows_a.append(row_a)
         preds_a[m] = p_a
@@ -286,7 +306,7 @@ def _run_seed_a(
             splits_ap["amount_test"].to_numpy(),
             _AP_LABEL,
             seed=seed, n_bootstrap=n_bootstrap, alert_rate=alert_rate,
-            do_bootstrap=True, is_temporal=False,
+            do_bootstrap=True, is_temporal=False, lgbm_params=lgbm_params,
         )
         rows_ap.append(row_ap)
         preds_ap[m] = p_ap
@@ -304,7 +324,7 @@ def _run_seed_a(
             splits_aps["amount_test"].to_numpy(),
             _AP_SCALER_LABEL,
             seed=seed, n_bootstrap=n_bootstrap, alert_rate=alert_rate,
-            do_bootstrap=True, is_temporal=False,
+            do_bootstrap=True, is_temporal=False, lgbm_params=lgbm_params,
         )
         rows_aps.append(row_aps)
         preds_aps[m] = p_aps
@@ -434,6 +454,16 @@ def _run_seed(
         splits = split_temporal_with_scaler(df, train_frac=train_frac)
         label = _C_LABEL if use_smote else _C0_LABEL
 
+    # Tune LightGBM on pre-SMOTE original training rows before applying SMOTE
+    lgbm_params: Optional[Dict[str, Any]] = None
+    if any(m.lower() == "lightgbm" for m in models):
+        lgbm_params = tune_lightgbm_on_inner_val(
+            splits["X_train"].to_numpy(),
+            splits["y_train"].to_numpy(),
+            is_temporal=is_temporal,
+            random_state=seed,
+        )
+
     if use_smote:
         X_res, y_res = _smote_resample(splits["X_train"], splits["y_train"], random_state=42 + seed)
     else:
@@ -449,7 +479,7 @@ def _run_seed(
         row, p = _run_one(
             m, X_res, y_res, X_te, y_te, a_te, label,
             seed=seed, n_bootstrap=n_bootstrap, alert_rate=alert_rate,
-            do_bootstrap=True, is_temporal=is_temporal,
+            do_bootstrap=True, is_temporal=is_temporal, lgbm_params=lgbm_params,
         )
         rows.append(row)
         preds[m] = p
