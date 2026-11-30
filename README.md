@@ -91,12 +91,12 @@ At `$15`/false positive, **paired by fold across the 10 `B`/`B0` k-folds**, no-S
 
 ## Limitations & Related Work
 
-LeakageLab is a **replication and extension** of prior data-leakage studies: [Kabane (2024)](https://arxiv.org/abs/2412.07437) and [Hayat & Magnier (2025)](https://arxiv.org/abs/2506.02703) documented pre-split SMOTE leakage on the ULB benchmark, and [Demircioğlu (2024)](https://www.nature.com/articles/s41598-024-62585-z) showed high positive bias from oversampling before cross-validation in radiomics. LeakageLab extends these findings with **row-identical test sets, matched synthetic training counts, no-SMOTE and scaler-only controls, `5×2` disjoint k-fold evaluation, and OOF financial cost sensitivity**.
+LeakageLab is a **replication and extension** of prior data-leakage studies: [Kabane (2024)](https://arxiv.org/abs/2412.07437) and [Hayat & Magnier (2025)](https://arxiv.org/abs/2506.02703) documented pre-split SMOTE leakage on the ULB benchmark, and [Demircioğlu (2024)](https://www.nature.com/articles/s41598-024-62585-z) showed high positive bias from oversampling before cross-validation in radiomics. Similarly, ERP-RiskBench ([Mishra, 2026](https://arxiv.org/abs/2603.06671)) reports that applying SMOTE before the split inflates AUPRC by more than `0.15` on the same credit-card dataset without specifying the evaluation setup (a plausible reading is that evaluating on a SMOTE-mixed test set like `Setup A` mixes test-set composition with leakage, whereas LeakageLab's row-identical `A′` design separates the two). LeakageLab extends these findings with **row-identical test sets, matched synthetic training counts, no-SMOTE and scaler-only controls, `5×2` disjoint k-fold evaluation, and OOF financial cost sensitivity**.
 
 - **Pre-release PCA leakage:** Features `V1–V28` were PCA-transformed on the full ULB dataset before public release.
 - **Short time horizon & small positive counts:** `48` hours (`172,792` seconds), `95` test frauds per k-fold (`B`/`B0`/`A′`), and `74` test frauds in the single `C`/`C0` window.
 - **Duplicate removal:** `1,081` exact duplicate rows were dropped before splitting (`284,807 → 283,726`).
-- **References:** [Hayat & Magnier (2025)](https://arxiv.org/abs/2506.02703), [Kabane (2024)](https://arxiv.org/abs/2412.07437), [Demircioğlu (2024)](https://www.nature.com/articles/s41598-024-62585-z), [Baisholan et al. (2025)](https://www.mdpi.com/2073-431X/14/10/437), and [Roth (2026)](https://arxiv.org/abs/2604.04199).
+- **References:** [Hayat & Magnier (2025)](https://arxiv.org/abs/2506.02703), [Kabane (2024)](https://arxiv.org/abs/2412.07437), [Demircioğlu (2024)](https://www.nature.com/articles/s41598-024-62585-z), [Baisholan et al. (2025)](https://www.mdpi.com/2073-431X/14/10/437), [Mishra (2026)](https://arxiv.org/abs/2603.06671), and [Roth (2026)](https://arxiv.org/abs/2604.04199).
 
 ---
 
