@@ -1,0 +1,41 @@
+{
+  "leakagelab_version": "0.3.0",
+  "timestamp_utc": "2026-11-30T07:50:19.743929+00:00",
+  "python_version": "3.11.8",
+  "platform": "Windows-10-10.0.26200-SP0",
+  "packages": {
+    "pandas": "2.2.2",
+    "numpy": "2.4.6",
+    "scikit-learn": "1.5.0",
+    "imbalanced-learn": "0.14.2",
+    "lightgbm": "4.7.0",
+    "matplotlib": "3.11.0",
+    "joblib": "1.4.2"
+  },
+  "args": {
+    "seeds": [
+      42,
+      0,
+      1,
+      7,
+      13,
+      17,
+      99,
+      100,
+      123,
+      999
+    ],
+    "cost_models": [
+      "lightgbm"
+    ],
+    "n_bootstrap": 1000,
+    "alert_rate": 0.005,
+    "cost_per_alert": 15.0,
+    "n_jobs": 2,
+    "quick": false
+  },
+  "dataset": {
+    "rows_after_dedup": 283726,
+    "frauds": 473
+  }
+}

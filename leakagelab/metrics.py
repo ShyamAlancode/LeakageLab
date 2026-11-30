@@ -152,6 +152,7 @@ def financial_threshold_analysis(
     cost_per_investigation: float = 15.0,
     n_thresholds: int = 100,
     flag_nothing_loss: Optional[float] = None,
+    cost_mode: str = "fp_only",
 ) -> pd.DataFrame:
     """Perform financial threshold analysis using transaction amounts.
 
@@ -200,10 +201,15 @@ def financial_threshold_analysis(
         fn_count = int(np.sum(fn))
         tp_count = int(np.sum(tp))
 
-        # Only FALSE POSITIVES incur the review cost.
-        # True positives are correctly identified fraud (blocked/refunded) —
-        # they carry no extra investigation cost in this model.
-        investigation_cost = fp_count * cost_per_investigation
+        if cost_mode == "all_alerts":
+            investigation_cost = (fp_count + tp_count) * cost_per_investigation
+        elif cost_mode == "fp_only":
+            # Only FALSE POSITIVES incur the review cost.
+            # True positives are correctly identified fraud (blocked/refunded) —
+            # they carry no extra investigation cost in this model.
+            investigation_cost = fp_count * cost_per_investigation
+        else:
+            raise ValueError(f"Unknown cost_mode: {cost_mode!r}. Use 'fp_only' or 'all_alerts'.")
         fraud_loss = float(np.nansum(amounts[fn]))   # nansum: tolerates NaN amounts
         fraud_prevented = float(np.nansum(amounts[tp]))
         total_cost = investigation_cost + fraud_loss

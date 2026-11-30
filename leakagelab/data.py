@@ -5,7 +5,6 @@ Every public function that returns a split returns a fitted scaler so the
 caller can apply it to test data without re-fitting.
 """
 
-import lightgbm  # noqa: F401 — must import before sklearn on Windows
 from pathlib import Path
 from typing import Dict, Optional, Tuple, Union
 
@@ -78,26 +77,13 @@ def _raw_features(df: pd.DataFrame) -> Tuple[pd.DataFrame, pd.Series, pd.Series]
     return X, y.reset_index(drop=True), raw_amount
 
 
-def split_random_with_scaler(
+def split_from_indices_with_scaler(
     df: pd.DataFrame,
-    test_size: float = 0.2,
-    random_state: int = 42,
+    idx_train: np.ndarray,
+    idx_test: np.ndarray,
 ) -> Dict[str, object]:
-    """Split first, then fit RobustScaler on training Amount only.
-
-    Returns
-    -------
-    dict with keys:
-        X_train, X_test  — DataFrames with Amount_scaled replacing Amount
-        y_train, y_test  — Series
-        amount_train, amount_test — raw (unscaled) dollar amounts
-        scaler           — fitted RobustScaler (for inspection/tests)
-    """
+    """Split by explicit train/test indices, then fit RobustScaler on training Amount only."""
     X_raw, y, raw_amount = _raw_features(df)
-
-    idx_train, idx_test = train_test_split(
-        np.arange(len(X_raw)), test_size=test_size, stratify=y, random_state=random_state
-    )
 
     X_tr_raw = X_raw.iloc[idx_train].reset_index(drop=True)
     X_te_raw = X_raw.iloc[idx_test].reset_index(drop=True)
@@ -123,6 +109,19 @@ def split_random_with_scaler(
         "amount_test": amt_test,
         "scaler": scaler,
     }
+
+
+def split_random_with_scaler(
+    df: pd.DataFrame,
+    test_size: float = 0.2,
+    random_state: int = 42,
+) -> Dict[str, object]:
+    """Split first, then fit RobustScaler on training Amount only."""
+    _, y, _ = _raw_features(df)
+    idx_train, idx_test = train_test_split(
+        np.arange(len(y)), test_size=test_size, stratify=y, random_state=random_state
+    )
+    return split_from_indices_with_scaler(df, idx_train, idx_test)
 
 
 def split_temporal_with_scaler(
@@ -204,6 +203,10 @@ def create_leaked_dataset(
         y_res = y_res.to_numpy()
     X_res = np.ascontiguousarray(X_res, dtype=np.float64)
 
+    # Verify imblearn's SMOTE contract: original rows must occupy [:n_original]
+    np.testing.assert_array_equal(y_res[:n_original], y.to_numpy())
+    np.testing.assert_allclose(X_res[:n_original], X.to_numpy(), rtol=1e-6, atol=1e-6)
+
     # Tag which rows are original vs synthetic so A-prime can filter
     is_original = np.zeros(len(y_res), dtype=bool)
     is_original[:n_original] = True
@@ -232,22 +235,24 @@ def create_row_identical_leaked_dataset(
     df: pd.DataFrame,
     test_size: float = 0.2,
     random_state: int = 42,
+    idx_train: Optional[np.ndarray] = None,
+    idx_test: Optional[np.ndarray] = None,
+    match_train_size: bool = True,
 ) -> Dict[str, object]:
     """Setup A' (row-identical): SMOTE + RobustScaler on FULL data, evaluated on
-    the EXACT SAME test rows as Setup B (`split_random_with_scaler`).
+    the EXACT SAME test rows as Setup B.
 
-    The original test rows are excluded from training, while the synthetic SMOTE
-    points (interpolated across both train and test frauds) and full-data scaler
-    remain in training. This gives a true row-matched comparison against Setup B
-    with zero test-sample difference.
+    When ``match_train_size=True`` (default), synthetic SMOTE rows are subsampled
+    to match the exact synthetic count Setup B generates on ``idx_train``
+    (``n_train_genuine - n_train_fraud``), removing the +25% training-size confound.
     """
     X_raw, y, raw_amount = _raw_features(df)
     n_original = len(X_raw)
 
-    # Identical split indices as split_random_with_scaler
-    idx_train, idx_test = train_test_split(
-        np.arange(n_original), test_size=test_size, stratify=y, random_state=random_state
-    )
+    if idx_train is None or idx_test is None:
+        idx_train, idx_test = train_test_split(
+            np.arange(n_original), test_size=test_size, stratify=y, random_state=random_state
+        )
 
     # Fit scaler on full data (leakage #1)
     scaler = RobustScaler()
@@ -265,14 +270,57 @@ def create_row_identical_leaked_dataset(
         y_res = y_res.to_numpy()
     X_res = np.ascontiguousarray(X_res, dtype=np.float64)
 
-    # Train = original train rows + all synthetic SMOTE rows (exclude idx_test)
+    # Verify SMOTE keeps original rows at [:n_original]
+    np.testing.assert_array_equal(y_res[:n_original], y.to_numpy())
+    np.testing.assert_allclose(X_res[:n_original], X.to_numpy(), rtol=1e-6, atol=1e-6)
+
     synth_idx = np.arange(n_original, len(y_res))
+    if match_train_size:
+        y_tr_orig = y.iloc[idx_train].to_numpy()
+        target_synth = max(0, int((y_tr_orig == 0).sum() - (y_tr_orig == 1).sum()))
+        if target_synth < len(synth_idx):
+            rng = np.random.default_rng(random_state)
+            synth_idx = rng.choice(synth_idx, size=target_synth, replace=False)
+
     train_res_idx = np.concatenate([idx_train, synth_idx])
 
     return {
         "X_train": pd.DataFrame(X_res[train_res_idx], columns=feat_cols).reset_index(drop=True),
         "X_test": pd.DataFrame(X_res[idx_test], columns=feat_cols).reset_index(drop=True),
         "y_train": pd.Series(y_res[train_res_idx]).reset_index(drop=True),
+        "y_test": y.iloc[idx_test].reset_index(drop=True),
+        "amount_test": raw_amount.iloc[idx_test].reset_index(drop=True),
+        "scaler": scaler,
+    }
+
+
+def create_scaler_only_leaked_dataset(
+    df: pd.DataFrame,
+    test_size: float = 0.2,
+    random_state: int = 42,
+    idx_train: Optional[np.ndarray] = None,
+    idx_test: Optional[np.ndarray] = None,
+) -> Dict[str, object]:
+    """Setup A'-Scaler: RobustScaler fit on FULL data (leakage #1 only),
+    SMOTE fit strictly on training rows, evaluated on the exact same test rows as B.
+    """
+    X_raw, y, raw_amount = _raw_features(df)
+    if idx_train is None or idx_test is None:
+        idx_train, idx_test = train_test_split(
+            np.arange(len(y)), test_size=test_size, stratify=y, random_state=random_state
+        )
+
+    scaler = RobustScaler()
+    X_raw = X_raw.copy()
+    X_raw["Amount_scaled"] = scaler.fit_transform(X_raw[["Amount"]])
+    feat_cols = [c for c in X_raw.columns if c.startswith("V")] + ["Amount_scaled"]
+    X = X_raw[feat_cols]
+
+    X_tr_sm, y_tr_sm = SMOTE(random_state=random_state).fit_resample(X.iloc[idx_train], y.iloc[idx_train])
+    return {
+        "X_train": pd.DataFrame(X_tr_sm, columns=feat_cols).reset_index(drop=True),
+        "X_test": X.iloc[idx_test].reset_index(drop=True),
+        "y_train": pd.Series(y_tr_sm).reset_index(drop=True),
         "y_test": y.iloc[idx_test].reset_index(drop=True),
         "amount_test": raw_amount.iloc[idx_test].reset_index(drop=True),
         "scaler": scaler,

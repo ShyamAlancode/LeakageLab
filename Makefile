@@ -1,7 +1,7 @@
 .PHONY: audit quick test clean
 
 audit:
-	python run_audit.py --n-bootstrap 200 --seeds 42,0,1,7,13,17,99,100,123,999 --n-jobs 2
+	python run_audit.py --n-bootstrap 1000 --seeds 42,0,1,7,13,17,99,100,123,999 --n-jobs 2
 
 quick:
 	python run_audit.py --quick

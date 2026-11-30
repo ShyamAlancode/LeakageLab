@@ -1,16 +1,18 @@
 """Command-line interface for running the LeakageLab audit."""
 
-import lightgbm  # noqa: F401 — must import before sklearn on Windows
 import argparse
+import json
+import platform
+from datetime import datetime, timezone
 from pathlib import Path
 
 import numpy as np
 import pandas as pd
 from tabulate import tabulate
 
+from . import __version__
 from .data import load_creditcard_data
 from .experiments import evaluate_oof_cost_across_seeds, run_full_audit
-from .metrics import financial_threshold_analysis
 from .visualize import (
     plot_cost_threshold_curve,
     plot_metric_inflation_barchart,
@@ -34,7 +36,7 @@ def main():
         "--quick", action="store_true",
         help="Fast mode: single seed, 30 bootstrap iters",
     )
-    parser.add_argument("--n-bootstrap", type=int, default=200)
+    parser.add_argument("--n-bootstrap", type=int, default=1000)
     parser.add_argument("--alert-rate", type=float, default=0.005)
     parser.add_argument("--cost-per-alert", type=float, default=15.0)
     parser.add_argument("--output-dir", type=str, default="outputs")
@@ -52,9 +54,14 @@ def main():
         help="Reuse per-seed checkpoints in <output-dir>/partial instead of recomputing them. "
              "Delete the folder after changing code or settings.",
     )
+    parser.add_argument(
+        "--cost-models", type=str, default="logistic_regression,random_forest,lightgbm",
+        help="Comma-separated models for 5-fold OOF financial cost analysis (default: all three).",
+    )
     args = parser.parse_args()
 
     seeds = [int(s.strip()) for s in args.seeds.split(",")]
+    cost_models = [m.strip() for m in args.cost_models.split(",") if m.strip()]
     n_boot = 30 if args.quick else args.n_bootstrap
     if args.quick:
         seeds = seeds[:1]
@@ -70,7 +77,10 @@ def main():
     n_frauds = int(df["Class"].sum())
     print(f"Transactions: {len(df):,}  |  Frauds: {n_frauds:,} ({n_frauds/len(df)*100:.3f}%)")
     print(f"Time span:    {df['Time'].min():.0f}s – {df['Time'].max():.0f}s (~48 h)")
-    print(f"Seeds:        {seeds}  |  Bootstrap iters: {n_boot}")
+    print(f"Seeds/Folds:  {seeds}  |  Bootstrap iters: {n_boot}")
+    print("CV scheme:    B/B0/A'/A'-Scaler -> RepeatedStratifiedKFold(n_splits=5, n_repeats=2, random_state=42)")
+    print("LGBM tuning:  Inner 20% validation slice of X_train (stratified for A/B; chronological last 20% for C/C0)")
+    print(f"Cost models:  {cost_models}")
     print("-" * 80)
 
     audit = run_full_audit(
@@ -123,17 +133,27 @@ def main():
 
     with open(out_dir / "results_table.md", "w", encoding="utf-8") as f:
         f.write("# LeakageLab Audit Results\n\n")
-        f.write(f"Seeds: {seeds} | Bootstrap iters: {n_boot} | Alert budget: {args.alert_rate*100:.2f}%\n\n")
+        f.write(f"Version: {__version__} | Folds/Seeds: {len(seeds)} | Bootstrap iters: {n_boot} | Alert budget: {args.alert_rate*100:.2f}%\n\n")
         f.write(table_md + "\n\n")
+
+        b_sub = summary_df[summary_df["setup"].str.startswith("B:")]
+        c_sub = summary_df[summary_df["setup"].str.startswith("C:")]
+        b_alerts = int(round(b_sub["alerts_count"].mean())) if len(b_sub) else 0
+        b_pos = int(round(b_sub["test_frauds"].mean())) if len(b_sub) else 0
+        c_pos = int(round(c_sub["test_frauds"].mean())) if len(c_sub) else 0
+        b_samples = int(round(b_sub["test_samples"].mean())) if len(b_sub) else 0
+        b_ceil = (b_pos / max(1, b_alerts)) * 100
+        c_ceil = (c_pos / max(1, b_alerts)) * 100
+
         f.write(
-            "> **Positives & Prec@Budget ceiling**: with 283 alerts (0.50% budget), "
-            "Prec@Budget is bounded by `positives / 283` (33.6% for B/B0/A' vs 26.1% for C/C0). "
+            f"> **Positives & Prec@Budget ceiling**: with `{b_alerts:,}` alerts ({args.alert_rate*100:.2f}% budget on ~`{b_samples:,}` test rows), "
+            f"`Prec@Budget` is bounded by `positives / {b_alerts}` (`{b_ceil:.1f}%` for B/B0/A' with `{b_pos}` frauds vs `{c_ceil:.1f}%` for C/C0 with `{c_pos}` frauds). "
             "Use `Recall@Budget` to compare B vs C.\n\n"
             "> **Cap**: maximum achievable recall given the budget (alerts / test frauds). "
             "In Setup A (~50% fraud test set), flagging 0.50% of rows caps Recall@Budget at ~1.0%, "
             "so its Recall CI is `n/a (capped)`.\n\n"
-            "> **± values** are the std of point estimates across seeds (note C/C0 use a fixed test split while B/B0/A' vary test splits too). "
-            "**95% CIs** are test-set bootstrap intervals averaged across all seeds.\n"
+            "> **± values** are the std of point estimates across folds/seeds (A'/A'-Scaler/B0/B use disjoint RepeatedStratifiedKFold splits; C/C0 use one fixed chronological test split). "
+            "**95% CIs** are test-set bootstrap intervals averaged across all folds/seeds.\n"
         )
 
     display_df.to_csv(out_dir / "results_table.csv", index=False)
@@ -141,20 +161,24 @@ def main():
     print("\nAUDIT SUMMARY RESULTS:")
     print(table_md)
 
-    # ── Financial cost analysis: 10-seed OOF threshold selection (LightGBM) ───
-    print("\nRunning 10-seed OOF financial cost analysis (LightGBM)...", flush=True)
-    cost_all_df, seed0_curves = evaluate_oof_cost_across_seeds(
-        df, seeds=seeds, model_name="lightgbm", n_splits=5,
+    # ── Financial cost analysis: OOF threshold selection (+ sensitivity) ───────
+    print(f"\nRunning 5-fold OOF financial cost analysis ({cost_models} + sensitivity)...", flush=True)
+    cost_all_df, cost_sens_df, seed0_curves = evaluate_oof_cost_across_seeds(
+        df, seeds=seeds, models=cost_models, n_splits=5,
         cost_per_investigation=args.cost_per_alert,
+        partial_dir=out_dir / "partial",
+        resume=args.resume,
     )
     cost_all_df.to_csv(out_dir / "cost_summary_per_seed.csv", index=False)
+    cost_sens_df.to_csv(out_dir / "cost_sensitivity.csv", index=False)
 
     for kind, label in [("b", "B"), ("c", "C")]:
         if kind in seed0_curves:
             cdf = seed0_curves[kind]
             cdf.to_csv(out_dir / f"financial_cost_curve_lgbm_setup{label}.csv", index=False)
             oof_row = cdf[cdf["oof_selected"]].iloc[0]
-            fn_loss = float(cost_all_df[cost_all_df["kind"] == kind].iloc[0]["flag_nothing_loss"])
+            lgb_rows = cost_all_df[(cost_all_df["kind"] == kind) & (cost_all_df["model"] == "lightgbm")]
+            fn_loss = float(lgb_rows.iloc[0]["flag_nothing_loss"])
             plot_cost_threshold_curve(
                 cdf,
                 total_fraud_loss=fn_loss,
@@ -163,6 +187,39 @@ def main():
                 cost_per_investigation=args.cost_per_alert,
                 output_path=figures_dir / f"cost_threshold_curve_{label}.png",
             )
+
+    # ── Write run_metadata.json for full reproducibility ───────────────────────
+    import joblib, lightgbm, matplotlib, sklearn, imblearn
+    meta = {
+        "leakagelab_version": __version__,
+        "timestamp_utc": datetime.now(timezone.utc).isoformat(),
+        "python_version": platform.python_version(),
+        "platform": platform.platform(),
+        "packages": {
+            "pandas": pd.__version__,
+            "numpy": np.__version__,
+            "scikit-learn": sklearn.__version__,
+            "imbalanced-learn": imblearn.__version__,
+            "lightgbm": lightgbm.__version__,
+            "matplotlib": matplotlib.__version__,
+            "joblib": joblib.__version__,
+        },
+        "args": {
+            "seeds": seeds,
+            "cost_models": cost_models,
+            "n_bootstrap": n_boot,
+            "alert_rate": args.alert_rate,
+            "cost_per_alert": args.cost_per_alert,
+            "n_jobs": args.n_jobs,
+            "quick": args.quick,
+        },
+        "dataset": {
+            "rows_after_dedup": int(len(df)),
+            "frauds": int(n_frauds),
+        },
+    }
+    with open(out_dir / "run_metadata.json", "w", encoding="utf-8") as mf:
+        json.dump(meta, mf, indent=2)
 
     # ── Figures ────────────────────────────────────────────────────────────────
     print("\nGenerating figures...")
@@ -214,9 +271,10 @@ def main():
     sub_c_lgb = _subset("C:", "lightgbm")
     if len(sub_b_lgb) and len(sub_c_lgb):
         b_mean, c_mean = sub_b_lgb["pr_auc"].mean(), sub_c_lgb["pr_auc"].mean()
+        c_frauds = int(round(sub_c_lgb["test_frauds"].mean()))
         print(
             f"3. Time-ordered vs random split (LightGBM): mean PR-AUC {b_mean:.3f} (B) vs {c_mean:.3f} (C) "
-            f"({(c_mean - b_mean)*100:+.1f} pts). With 1 split, 74 frauds, and 48h span, this dataset cannot answer long-term drift."
+            f"({(c_mean - b_mean)*100:+.1f} pts). With 1 split, {c_frauds} frauds, and 48h span, this dataset cannot answer long-term drift."
         )
 
     # Finding 4: accuracy trap
@@ -227,12 +285,12 @@ def main():
             f"all-genuine baseline={baseline['accuracy']*100:.2f}% (0% fraud caught)."
         )
 
-    # Finding 5: 10-seed OOF cost analysis
-    print(f"5. Financial cost (${args.cost_per_alert:.0f}/false positive, missed fraud = tx Amount USD, 5-fold OOF threshold across {len(seeds)} seeds):")
-    for setup_lbl, grp in cost_all_df.groupby("setup", sort=False):
+    # Finding 5: OOF cost analysis across models
+    print(f"5. Financial cost (${args.cost_per_alert:.0f}/false positive, missed fraud = tx Amount USD, 5-fold OOF threshold):")
+    for (m_name, setup_lbl), grp in cost_all_df.groupby(["model", "setup"], sort=False):
         print(
-            f"   - {setup_lbl:<28}: Flag-Nothing=${grp['flag_nothing_loss'].mean():,.0f} ± ${grp['flag_nothing_loss'].std(ddof=1):,.0f} | "
-            f"Default(0.50)=${grp['default_050_cost'].mean():,.0f} ± ${grp['default_050_cost'].std(ddof=1):,.0f} | "
+            f"   - {m_name:<20} {setup_lbl:<28}: Flag-Nothing=${grp['flag_nothing_loss'].mean():,.0f} | "
+            f"Default(0.50)=${grp['default_050_cost'].mean():,.0f} | "
             f"OOF-Sel=${grp['oof_test_cost'].mean():,.0f} ± ${grp['oof_test_cost'].std(ddof=1):,.0f} "
             f"(median=${grp['oof_test_cost'].median():,.0f}, th={grp['oof_threshold'].mean():.2f})"
         )
