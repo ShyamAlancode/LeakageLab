@@ -110,8 +110,11 @@ pip install -r requirements-dev.txt    # optional: pytest, nbconvert
 # Full reproduction of all tables, figures, and LightGBM OOF cost sensitivity:
 python run_audit.py --n-bootstrap 1000 --seeds 42,0,1,7,13,17,99,100,123,999 --n-jobs 2 --cost-models lightgbm
 
-# Optional: rerun LightGBM only and merge into existing outputs/:
-python scripts/rerun_lgbm_only.py      # or pass --models lightgbm to run_audit.py
+# Optional: rerun LightGBM only and merge into existing outputs/
+# (uses the same seeds, n_bootstrap=1000, and alert_rate=0.005 as the main audit;
+#  if running `run_audit.py --models lightgbm` directly, pass a separate `--output-dir`
+#  so it does not overwrite the full 3-model tables in outputs/):
+python scripts/rerun_lgbm_only.py
 
 make test                              # python -m pytest tests -v
 ```
