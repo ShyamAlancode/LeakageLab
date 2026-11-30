@@ -55,12 +55,17 @@ def main():
              "Delete the folder after changing code or settings.",
     )
     parser.add_argument(
+        "--models", type=str, default="logistic_regression,random_forest,lightgbm",
+        help="Comma-separated models for the main audit (default: all three).",
+    )
+    parser.add_argument(
         "--cost-models", type=str, default="logistic_regression,random_forest,lightgbm",
         help="Comma-separated models for 5-fold OOF financial cost analysis (default: all three).",
     )
     args = parser.parse_args()
 
     seeds = [int(s.strip()) for s in args.seeds.split(",")]
+    models = [m.strip() for m in args.models.split(",") if m.strip()]
     cost_models = [m.strip() for m in args.cost_models.split(",") if m.strip()]
     n_boot = 30 if args.quick else args.n_bootstrap
     if args.quick:
@@ -85,6 +90,7 @@ def main():
 
     audit = run_full_audit(
         df,
+        models=models,
         seeds=seeds,
         n_bootstrap=n_boot,
         alert_rate=args.alert_rate,
@@ -206,6 +212,7 @@ def main():
         },
         "args": {
             "seeds": seeds,
+            "models": models,
             "cost_models": cost_models,
             "n_bootstrap": n_boot,
             "alert_rate": args.alert_rate,

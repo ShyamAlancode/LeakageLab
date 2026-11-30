@@ -33,7 +33,7 @@ Full 22-row breakdown (including `Setup A` with its artificial `50%`-fraud test 
 
 > **Why we lead with `A′` instead of `A`:** In Setup `A` (SMOTE before split, evaluated on the mixed synthetic/real test set), LightGBM reaches **0.9999 PR-AUC**—but that number is dominated by turning the test set into ~`50%` fraud (`56,651` positives), where a random classifier already scores `0.50` PR-AUC. Setup `A′` strips out that prevalence illusion by evaluating on the **exact same original test rows** as `B`, with synthetic training counts subsampled to match `B`.
 >
-> **CV & Tuning Schemes:** `A′`, `A′-Scaler`, `B0`, and `B` use `RepeatedStratifiedKFold(n_splits=5, n_repeats=2, random_state=42)` (2 disjoint 5-fold passes over all `283,726` rows). LightGBM is tuned **once per fold on original pre-SMOTE `X_train`** using an inner `20%` validation slice (stratified for `A`–`B`; chronological last `20%` for `C`/`C0`), and the selected config is reused across matched setups (`A`, `A′`, `A′-Scaler`, `B`, `B0`; and `C`, `C0`).
+> **CV & Tuning Schemes:** `A′`, `A′-Scaler`, `B0`, and `B` use `RepeatedStratifiedKFold(n_splits=5, n_repeats=2, random_state=42)` (2 disjoint 5-fold passes over all `283,726` rows; note that the two repeats reuse the same `473` frauds). LightGBM is tuned **once per fold on original pre-SMOTE `X_train`** using an inner `20%` validation slice (stratified for `A`–`B`; chronological last `20%` for `C`/`C0`), and the selected config is reused across matched setups (`A`, `A′`, `A′-Scaler`, `B`, `B0`; and `C`, `C0`).
 
 ---
 
@@ -48,15 +48,14 @@ Each fold of `A′` and `A′-Scaler` shares the **exact same test rows** and **
 | **LightGBM** | 0.9264 | 0.8329 | 0.8328 | **+9.4 ± 2.2 pts** `[+7.8, +10.9]` | `0.0 ± 0.4 pts` `[-0.3, +0.3]` |
 | **Random Forest** | 0.9282 | 0.7943 | 0.7938 | **+13.4 ± 2.8 pts** `[+11.5, +15.4]` | `+0.1 ± 0.2 pts` `[-0.1, +0.2]` |
 
-- **SMOTE before the split drives the entire gap:** Scaler-only leakage (`A′-Scaler − B`) is essentially zero across all three models (`|Δ| ≤ 0.1` pts), while pre-split SMOTE adds `+9.4` pts to LightGBM and `+13.4` pts to Random Forest—consistent with [Roth (2026)](https://arxiv.org/abs/2604.04199), which reports that memorization leakage scales with model capacity while scaling leakage is negligible.
+- **SMOTE before the split drives the entire gap:** Scaler-only leakage (`A′-Scaler − B`) is essentially zero across all three models (`|Δ| ≤ 0.1` pts), consistent with [Roth (2026)](https://arxiv.org/abs/2604.04199), which finds that normalization/estimation leakage is negligible (`|ΔAUC| ≤ 0.005`) while selection and memorization leakage (which scales with model capacity) matter most. Here, pre-split SMOTE adds `+9.4` pts to LightGBM and `+13.4` pts to Random Forest.
 
 ![PR-AUC Across Evaluation Setups](outputs/figures/metric_inflation_barchart.png)
 ![Precision-Recall Curve Comparison](outputs/figures/pr_curves_comparison.png)
 
 ### 2. No-SMOTE Control (`B0` vs `B` and `C0` vs `C`) & LightGBM Tuning
-Once LightGBM's bin-sampling artifact (`bin_construct_sample_cnt=200000` subsampling `227k–510k` train rows, fixed at `10_000_000`) and unregularized defaults are addressed via pre-SMOTE inner-validation tuning:
-- **Random k-fold (`B0 − B`, 10 folds):** Plain training (`B0`) beats SMOTE (`B`) for Logistic Regression (**`+2.5 ± 1.4 pts`**, `95% CI [+1.5, +3.5]`, `10/10` folds) and Random Forest (**`+3.7 ± 3.4 pts`**, `95% CI [+1.3, +6.2]`, `9/10` folds). For pre-SMOTE-tuned LightGBM, `B0` averages `+1.5 ± 2.2 pts` (`7/10` folds, `95% CI [-0.1, +3.1]`; `0.8479` vs `0.8328`) — essentially a statistical tie on random splits, eliminating the earlier "+18 pt SMOTE rescue" artifact.
-- **Why default GBDTs looked weak without SMOTE:** Unregularized `LGBMClassifier(n_estimators=100, num_leaves=31, min_child_samples=20)` (`0.5874` on `B0` seed `42`) and default `HistGradientBoostingClassifier` (`0.6215` on `B0` seed `42`, `0.4995` on `C0`) both overfit on `0.17%` imbalance. Regularization (`num_leaves=15, min_child_samples=50, reg_lambda=5, lr=0.03, n_estimators=500`) brings no-SMOTE LightGBM to **`0.8479`** in `B0` and **`0.7830`** in `C0` (while `scale_pos_weight` collapsed PR-AUC to `0.0706` in `B0` and `0.0903` in `C0`).
+Once LightGBM's bin-sampling artifact (`bin_construct_sample_cnt=200000` subsampling `227k–510k` train rows, fixed at `10_000_000`) is fixed and hyperparameters are tuned on pre-SMOTE inner validation:
+- **Random k-fold (`B0 − B`, 10 folds):** Plain training (`B0`) beats SMOTE (`B`) for Logistic Regression (**`+2.5 ± 1.4 pts`**, `95% CI [+1.5, +3.5]`, `10/10` folds) and Random Forest (**`+3.7 ± 3.4 pts`**, `95% CI [+1.3, +6.2]`, `9/10` folds). For pre-SMOTE-tuned LightGBM, `B0` averages `+1.5 ± 2.2 pts` (`7/10` folds, `95% CI [-0.1, +3.1]`; `0.8479` vs `0.8328`) — essentially a statistical tie on random splits.
 - **Single chronological test window (`C0` vs `C`, `74` frauds):** On this single test window, SMOTE scores slightly higher across all three models: LR (`0.7692` vs `0.7403`), RF (`0.8082` vs `0.7851`), and LightGBM (`0.7953` vs `0.7830`). Because `C`/`C0` share one fixed chronological test split (`74` frauds), their effective sample size is **one test window**.
 
 ### 3. Accuracy Trap & 48-Hour Temporal Window
@@ -92,20 +91,28 @@ At `$15`/false positive, **paired by fold across the 10 `B`/`B0` k-folds**, no-S
 
 ## Limitations & Related Work
 
+LeakageLab is a **replication and extension** of prior data-leakage studies: [Kabane (2024)](https://arxiv.org/abs/2412.07437) and [Hayat & Magnier (2025)](https://arxiv.org/abs/2506.02703) documented pre-split SMOTE leakage on the ULB benchmark, and [Demircioğlu (2024)](https://www.nature.com/articles/s41598-024-62585-z) showed high positive bias from oversampling before cross-validation in radiomics. LeakageLab extends these findings with **row-identical test sets, matched synthetic training counts, no-SMOTE and scaler-only controls, `5×2` disjoint k-fold evaluation, and OOF financial cost sensitivity**.
+
 - **Pre-release PCA leakage:** Features `V1–V28` were PCA-transformed on the full ULB dataset before public release.
 - **Short time horizon & small positive counts:** `48` hours (`172,792` seconds), `95` test frauds per k-fold (`B`/`B0`/`A′`), and `74` test frauds in the single `C`/`C0` window.
 - **Duplicate removal:** `1,081` exact duplicate rows were dropped before splitting (`284,807 → 283,726`).
-- **Related Work:** [Hayat & Magnier (2025)](https://arxiv.org/abs/2506.02703), [Kabane (2024)](https://arxiv.org/abs/2412.07437), [Baisholan et al. (2025)](https://www.mdpi.com/2073-431X/14/10/437), and [Roth (2026)](https://arxiv.org/abs/2604.04199).
+- **References:** [Hayat & Magnier (2025)](https://arxiv.org/abs/2506.02703), [Kabane (2024)](https://arxiv.org/abs/2412.07437), [Demircioğlu (2024)](https://www.nature.com/articles/s41598-024-62585-z), [Baisholan et al. (2025)](https://www.mdpi.com/2073-431X/14/10/437), and [Roth (2026)](https://arxiv.org/abs/2604.04199).
 
 ---
 
-## Quickstart & Project Structure
+## Reproduce & Project Structure
 
 ```bash
 pip install -r requirements.txt        # pinned runtime dependencies
 pip install -r requirements-dev.txt    # optional: pytest, nbconvert
 # Place creditcard.csv (mlg-ulb/creditcardfraud) in data/
+
+# Full reproduction of all tables, figures, and LightGBM OOF cost sensitivity:
 python run_audit.py --n-bootstrap 1000 --seeds 42,0,1,7,13,17,99,100,123,999 --n-jobs 2 --cost-models lightgbm
+
+# Optional: rerun LightGBM only and merge into existing outputs/:
+python scripts/rerun_lgbm_only.py      # or pass --models lightgbm to run_audit.py
+
 make test                              # python -m pytest tests -v
 ```
 
@@ -122,6 +129,8 @@ LeakageLab/
 │   └── cli.py               # CLI entrypoint & run_metadata.json writer
 ├── notebooks/
 │   └── 01_leakage_audit_walkthrough.ipynb
+├── scripts/
+│   └── rerun_lgbm_only.py   # LightGBM-only rerun & table merge helper
 ├── tests/                   # 29 synthetic unit & smoke tests
 ├── outputs/                 # results_table.md, cost_sensitivity.csv, run_metadata.json, figures/
 ├── requirements.txt         # Pinned runtime dependencies
