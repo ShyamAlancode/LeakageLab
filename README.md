@@ -4,9 +4,9 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
 > **TL;DR:**
-> 1. **Pre-split SMOTE inflates tree PR-AUC by +9.4 to +13.4 pts** even when test rows and training sizes are matched (`A′ − B`), while global scaling leakage alone adds ~**0.0 pts** (`A′-Scaler − B`).
-> 2. **SMOTE hurts LR and gives no benefit for RF or tuned LightGBM on `5×2` k-folds:** plain training (`B0`) beats SMOTE (`B`) for Logistic Regression (`+2.5 ± 1.4` pts, Nadeau–Bengio `95% CI [+0.6, +4.4]`), tends to beat SMOTE for Random Forest (`+3.7 ± 3.4` pts, `95% CI [-0.8, +8.3]`), and ties inner-val-tuned LightGBM (`+1.5 ± 2.2` pts, `95% CI [-1.4, +4.4]`).
-> 3. **Cost-optimal thresholding without SMOTE (`B0`)** saves **`$305 ± $255` per test fold** over SMOTE (`B`) at `$15`/false positive (`9/10` folds, Flag Nothing `$11,718`/fold) and avoids severe default-`0.50` over-alerting.
+> 1. **Pre-split SMOTE inflates tree PR-AUC by +9.4 to +13.4 pts** even when test rows and training sizes are matched (`A′ − B`), while global scaling leakage alone adds ~**0.0 pts** (`A′-Scaler − B`) and Logistic Regression (`+0.5 ± 0.6` pts) shows no leak within noise.
+> 2. **SMOTE hurts LR and gives no benefit for RF or tuned LightGBM on `5×2` random k-folds:** plain training (`B0`) beats SMOTE (`B`) for Logistic Regression (`+2.5 ± 1.4` pts, Nadeau–Bengio `95% CI [+0.6, +4.4]`), tends to beat SMOTE for Random Forest (`+3.7 ± 3.4` pts, `95% CI [-0.8, +8.3]`), and ties inner-val-tuned LightGBM (`+1.5 ± 2.2` pts, `95% CI [-1.4, +4.4]`). *(On one chronological window with `74` frauds, SMOTE scored slightly higher for all three models.)*
+> 3. **Cost-optimal thresholding without SMOTE (`B0`)** was cheaper than SMOTE (`B`) in `9/10` folds at `$15`/false positive by about **`$305` per fold** on average (Nadeau–Bengio `95% CI [-$36, +$646]`, small and not clearly different from zero); the large difference is at the default `0.50` threshold (`$4,792` vs `$3,191` at `$15`, and `$10,259` vs `$3,334` at `$50`), where SMOTE models over-alert without threshold tuning.
 
 A reproducible evaluation audit quantifying how common preprocessing, metric, and validation shortcuts distort credit-card fraud scores on the ULB dataset (`284,807` raw rows; `283,726` after dropping `1,081` exact duplicates, `473` frauds). **This is an evaluation audit, not a production fraud-detection system.**
 
@@ -34,13 +34,15 @@ Full 22-row breakdown (including `Setup A` with its artificial `50%`-fraud test 
 > **Why we lead with `A′` instead of `A`:** In Setup `A` (SMOTE before split, evaluated on the mixed synthetic/real test set), LightGBM reaches **0.9999 PR-AUC**—but that number is dominated by turning the test set into ~`50%` fraud (`56,651` positives), where a random classifier already scores `0.50` PR-AUC. Setup `A′` strips out that prevalence illusion by evaluating on the **exact same original test rows** as `B`, with synthetic training counts subsampled to match `B`.
 >
 > **CV & Tuning Schemes:** `A′`, `A′-Scaler`, `B0`, and `B` use `RepeatedStratifiedKFold(n_splits=5, n_repeats=2, random_state=42)` (2 disjoint 5-fold passes over all `283,726` rows; note that the two repeats reuse the same `473` frauds). LightGBM is tuned **once per fold on original pre-SMOTE `X_train`** using an inner `20%` validation slice (stratified for `A`–`B`; chronological last `20%` for `C`/`C0`), and the selected config is reused across matched setups (`A`, `A′`, `A′-Scaler`, `B`, `B0`; and `C`, `C0`). **Only LightGBM is tuned; Logistic Regression and Random Forest use fixed defaults**, which affects cross-model comparisons.
+>
+> **Interval types:** `PR-AUC 95% CI` in the table above is a **within-fold bootstrap** over test rows (averaged across folds), whereas the `A′ − B` and `B0 − B` intervals below are **across-fold** paired intervals.
 
 ---
 
 ## Audit Findings
 
 ### 1. Pre-Split Leakage Isolation (`A′ − B` and `A′-Scaler − B`)
-Each fold of `A′` and `A′-Scaler` shares the **exact same test rows** and **matched training set size** as `B`. Because `5×2` repeated CV reuses the same `473` frauds, `95%` paired `t`-intervals below use the **Nadeau–Bengio corrected SE** ($\sqrt{1/10 + 0.25} \cdot s$):
+Each fold of `A′` and `A′-Scaler` shares the **exact same test rows** and **matched training set size** as `B`. Because `5×2` repeated CV reuses the same `473` frauds, `95%` paired `t`-intervals below use the **Nadeau–Bengio corrected SE** ($\sqrt{1/10 + 0.25} \cdot s$; note that this correction is an approximation when applied to repeated `k`-fold CV):
 
 | Model | `A′` PR-AUC | `A′-Scaler` PR-AUC | `B` PR-AUC | Full Leak (`A′ − B`) | Scaler-Only (`A′-Scaler − B`) |
 |---|---:|---:|---:|---:|---:|
@@ -48,7 +50,7 @@ Each fold of `A′` and `A′-Scaler` shares the **exact same test rows** and **
 | **LightGBM** | 0.9264 | 0.8329 | 0.8328 | **+9.4 ± 2.2 pts** `[+6.4, +12.3]` | `0.0 ± 0.4 pts` |
 | **Random Forest** | 0.9282 | 0.7943 | 0.7938 | **+13.4 ± 2.8 pts** `[+9.8, +17.1]` | `+0.1 ± 0.2 pts` |
 
-- **SMOTE before the split drives the entire gap:** Scaler-only leakage (`A′-Scaler − B`) is essentially zero across all three models (`|Δ| ≤ 0.1` pts), consistent with [Roth (2026)](https://arxiv.org/abs/2604.04199), which finds that normalization leakage matters least while selection leakage matters most. Here, pre-split SMOTE adds `+9.4` pts to LightGBM and `+13.4` pts to Random Forest.
+- **Pre-split SMOTE drives the tree-model gap; LR shows none within noise:** Scaler-only leakage (`A′-Scaler − B`) is essentially zero across all three models (`|Δ| ≤ 0.1` pts), consistent with [Roth (2026)](https://arxiv.org/abs/2604.04199), which finds that normalization leakage matters least while selection leakage matters most. Pre-split SMOTE adds `+9.4` pts to LightGBM and `+13.4` pts to Random Forest, whereas Logistic Regression (`+0.5 ± 0.6` pts, `95% CI [-0.3, +1.3]`) shows no leak within noise.
 
 ![PR-AUC Across Evaluation Setups](outputs/figures/metric_inflation_barchart.png)
 ![Precision-Recall Curve Comparison](outputs/figures/pr_curves_comparison.png)
@@ -71,17 +73,17 @@ To avoid test-set threshold leakage, thresholds are selected via **5-fold out-of
 | Cost Scenario | Setup | Flag Nothing | Default (`0.50`) | OOF-Selected Mean ± Std (Median) |
 |---|---|---:|---:|---:|
 | **`$5` / false positive** | `B` (SMOTE) | `$11,718` | `$3,230` | `$3,091 ± $1,498` (med `$3,031`, `th=0.71`) |
-| **`$5` / false positive** | `B0` (No SMOTE) | `$11,718` | `$3,150` | **`$3,073 ± $1,451`** (med `$2,977`, `th=0.10`) |
+| **`$5` / false positive** | `B0` (No SMOTE) | `$11,718` | `$3,150` | `$3,073 ± $1,451` (med `$2,977`, `th=0.10`) |
 | **`$15` / false positive** | `B` (SMOTE) | `$11,718` | `$4,792` | `$3,338 ± $1,494` (med `$3,451`, `th=0.87`) |
-| **`$15` / false positive** | `B0` (No SMOTE) | `$11,718` | `$3,191` | **`$3,033 ± $1,526`** (med `$3,005`, `th=0.21`) |
+| **`$15` / false positive** | `B0` (No SMOTE) | `$11,718` | `$3,191` | `$3,033 ± $1,526` (med `$3,005`, `th=0.21`) |
 | **`$50` / false positive** | `B` (SMOTE) | `$11,718` | `$10,259` | `$4,041 ± $1,895` (med `$3,675`, `th=0.95`) |
-| **`$50` / false positive** | `B0` (No SMOTE) | `$11,718` | **`$3,334`** | `$3,346 ± $1,613` (med `$3,155`, `th=0.33`) |
+| **`$50` / false positive** | `B0` (No SMOTE) | `$11,718` | `$3,334` | `$3,346 ± $1,613` (med `$3,155`, `th=0.33`) |
 | **`$15` / all alerts (FP+TP)** | `B` (SMOTE) | `$11,718` | `$6,023` | `$4,501 ± $1,478` (med `$4,666`, `th=0.88`) |
-| **`$15` / all alerts (FP+TP)** | `B0` (No SMOTE) | `$11,718` | `$4,295` | **`$4,180 ± $1,499`** (med `$4,145`, `th=0.26`) |
-| **`$15` / false positive** | `C` (SMOTE) | `$7,728` | `$3,791` | **`$2,635 ± $489`** (med `$2,436`, `th=0.84`) |
+| **`$15` / all alerts (FP+TP)** | `B0` (No SMOTE) | `$11,718` | `$4,295` | `$4,180 ± $1,499` (med `$4,145`, `th=0.26`) |
+| **`$15` / false positive** | `C` (SMOTE) | `$7,728` | `$3,791` | `$2,635 ± $489` (med `$2,436`, `th=0.84`) |
 | **`$15` / false positive** | `C0` (No SMOTE) | `$7,728` | `$3,984` | `$2,759 ± $0` (med `$2,759`, `th=0.18`) |
 
-At `$15`/false positive, **paired by fold across the 10 `B`/`B0` k-folds**, no-SMOTE (`B0`) is cheaper than SMOTE (`B`) in **`9/10` folds** with a paired difference of **`B − B0 = +$305 ± $255`** (small relative to the across-fold `±$1,500` sample spread, but consistent). On the single chronological test window (`C` vs `C0`), the paired difference is **`C − C0 = -$124 ± $489`** (effectively a tie). Full sensitivity CSV (`B`, `B0`, `C`, `C0` across all 4 scenarios) is in [outputs/cost_sensitivity.csv](outputs/cost_sensitivity.csv).
+At `$15`/false positive, no-SMOTE (`B0`) was cheaper than SMOTE (`B`) in `9/10` folds, by about **`$305` per fold** on average (Nadeau–Bengio `95% CI [-$36, +$646]`), so the OOF-tuned saving is small and not clearly different from zero; the main cost advantage of `B0` is at the default `0.50` threshold (`$3,191` vs `$4,792` at `$15`, and `$3,334` vs `$10,259` at `$50`). On the single chronological test window (`C` vs `C0`), the paired difference is `C − C0 = -$124 ± $489` (effectively a tie). Full sensitivity CSV (`B`, `B0`, `C`, `C0` across all 4 scenarios) is in [outputs/cost_sensitivity.csv](outputs/cost_sensitivity.csv).
 
 | Setup B Cost Curve (Fold 0) | Setup C Cost Curve (Seed 42) |
 |---|---|
