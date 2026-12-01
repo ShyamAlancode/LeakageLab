@@ -13,6 +13,7 @@ from tabulate import tabulate
 from . import __version__
 from .data import load_creditcard_data
 from .experiments import evaluate_oof_cost_across_seeds, run_full_audit
+from .reporting import compute_paired_summary
 from .visualize import (
     plot_cost_threshold_curve,
     plot_metric_inflation_barchart,
@@ -177,6 +178,9 @@ def main():
     )
     cost_all_df.to_csv(out_dir / "cost_summary_per_seed.csv", index=False)
     cost_sens_df.to_csv(out_dir / "cost_sensitivity.csv", index=False)
+
+    paired_df = compute_paired_summary(summary_df, cost_df=cost_all_df)
+    paired_df.to_csv(out_dir / "paired_summary.csv", index=False)
 
     for kind, label in [("b", "B"), ("c", "C")]:
         if kind in seed0_curves:
