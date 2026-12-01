@@ -1,0 +1,11 @@
+comparison,model,metric,n_folds,n_positive_diff,mean_diff,std_diff,nb_ci_lo,nb_ci_hi
+A' - B (Full Leak),logistic_regression,pr_auc_pts,10,8,0.491,0.61,-0.324,1.307
+A' - B (Full Leak),random_forest,pr_auc_pts,10,10,13.446,2.755,9.759,17.133
+A' - B (Full Leak),lightgbm,pr_auc_pts,10,10,9.361,2.196,6.422,12.299
+A'-Scaler - B (Scaler Only),logistic_regression,pr_auc_pts,10,4,-0.008,0.024,-0.04,0.023
+A'-Scaler - B (Scaler Only),random_forest,pr_auc_pts,10,2,0.055,0.166,-0.166,0.277
+A'-Scaler - B (Scaler Only),lightgbm,pr_auc_pts,10,3,0.011,0.417,-0.547,0.569
+B0 - B (No-SMOTE vs SMOTE),logistic_regression,pr_auc_pts,10,10,2.484,1.432,0.567,4.401
+B0 - B (No-SMOTE vs SMOTE),random_forest,pr_auc_pts,10,9,3.738,3.423,-0.843,8.319
+B0 - B (No-SMOTE vs SMOTE),lightgbm,pr_auc_pts,10,7,1.506,2.177,-1.407,4.419
+B - B0 (OOF Cost USD/fold),lightgbm,oof_cost_usd,10,9,304.96,254.91,-36.17,646.09

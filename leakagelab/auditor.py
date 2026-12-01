@@ -1,0 +1,237 @@
+"""Pipeline-agnostic leakage auditor: `leakagelab.audit(pipeline, X, y)`.
+
+Compares an honest pipeline (all preprocessing and resampling fit strictly
+inside each training fold) against a pre-split leaked version evaluated on the
+exact same original test rows (row-identical A' protocol).
+"""
+
+from dataclasses import dataclass, field
+from math import sqrt
+from typing import Any, Dict, List, Optional, Tuple, Union
+
+import numpy as np
+import pandas as pd
+from imblearn.base import SamplerMixin
+from sklearn.base import clone
+from sklearn.metrics import average_precision_score, roc_auc_score
+from sklearn.model_selection import RepeatedStratifiedKFold
+
+
+_T_CRIT_95 = {
+    1: 12.706, 2: 4.303, 3: 3.182, 4: 2.776, 5: 2.571,
+    6: 2.447, 7: 2.365, 8: 2.306, 9: 2.262, 10: 2.228,
+    14: 2.145, 19: 2.093, 24: 2.064, 29: 2.045,
+}
+
+
+def _t_critical(df: int) -> float:
+    """Two-sided 95% t critical value (exact for common df, normal approx above)."""
+    if df in _T_CRIT_95:
+        return _T_CRIT_95[df]
+    if df <= 30:
+        # Linear interpolation between closest tabulated values
+        keys = sorted(_T_CRIT_95)
+        for lo, hi in zip(keys, keys[1:]):
+            if lo < df < hi:
+                w = (df - lo) / (hi - lo)
+                return _T_CRIT_95[lo] * (1 - w) + _T_CRIT_95[hi] * w
+    return 1.96
+
+
+@dataclass
+class AuditReport:
+    """Structured result returned by `leakagelab.audit(pipeline, X, y)`."""
+
+    metric: str
+    cv: int
+    n_repeats: int
+    honest_mean: float
+    honest_std: float
+    leaky_mean: float
+    leaky_std: float
+    inflation_mean: float
+    inflation_std: float
+    ci_95: Tuple[float, float]
+    duplicate_rows: int
+    leakage_detected: bool
+    fold_scores: pd.DataFrame = field(repr=False)
+
+    def to_dict(self) -> Dict[str, Any]:
+        return {
+            "metric": self.metric,
+            "cv": self.cv,
+            "n_repeats": self.n_repeats,
+            "honest_mean": self.honest_mean,
+            "honest_std": self.honest_std,
+            "leaky_mean": self.leaky_mean,
+            "leaky_std": self.leaky_std,
+            "inflation_mean": self.inflation_mean,
+            "inflation_std": self.inflation_std,
+            "ci_95": self.ci_95,
+            "duplicate_rows": self.duplicate_rows,
+            "leakage_detected": self.leakage_detected,
+        }
+
+    def summary(self) -> str:
+        lo, hi = self.ci_95
+        status = "LEAKAGE DETECTED" if self.leakage_detected else "NO SIGNIFICANT LEAKAGE"
+        lines = [
+            f"LeakageLab Audit ({self.metric.upper()}, {self.cv}x{self.n_repeats} CV) — {status}",
+            f"  Honest CV score : {self.honest_mean:.4f} ± {self.honest_std:.4f}",
+            f"  Leaked (A') score: {self.leaky_mean:.4f} ± {self.leaky_std:.4f}",
+            f"  Inflation (A'-B): {self.inflation_mean:+.4f} ± {self.inflation_std:.4f} "
+            f"(Nadeau-Bengio 95% CI [{lo:+.4f}, {hi:+.4f}])",
+        ]
+        if self.duplicate_rows > 0:
+            lines.append(
+                f"  Warning         : {self.duplicate_rows} exact duplicate rows in X "
+                "(can leak across train/test folds)."
+            )
+        return "\n".join(lines)
+
+
+def _score_predictions(y_true: np.ndarray, y_prob: np.ndarray, metric: str) -> float:
+    if metric == "pr_auc":
+        return float(average_precision_score(y_true, y_prob))
+    if metric == "roc_auc":
+        return float(roc_auc_score(y_true, y_prob))
+    raise ValueError(f"Unsupported metric {metric!r}. Choose 'pr_auc' or 'roc_auc'.")
+
+
+def _run_pre_split_leaky_fold(
+    pipeline: Any,
+    X_arr: np.ndarray,
+    y_arr: np.ndarray,
+    idx_train: np.ndarray,
+    idx_test: np.ndarray,
+    match_train_size: bool,
+    random_state: int,
+) -> np.ndarray:
+    """Fit all preprocessing/resampling steps on full (X, y), then train estimator
+    on idx_train (+ matched synthetic rows) and predict on idx_test."""
+    steps = list(pipeline.steps)
+    pre_steps = steps[:-1]
+    _, estimator_proto = steps[-1]
+
+    n_orig = len(y_arr)
+    X_curr = X_arr.copy()
+    y_curr = y_arr.copy()
+    has_sampler = False
+
+    for _, step_proto in pre_steps:
+        step = clone(step_proto)
+        if isinstance(step, SamplerMixin):
+            has_sampler = True
+            X_res, y_res = step.fit_resample(X_curr, y_curr)
+            X_curr = np.asarray(X_res)
+            y_curr = np.asarray(y_res)
+        else:
+            X_curr = np.asarray(step.fit_transform(X_curr, y_curr))
+
+    if has_sampler and len(y_curr) > n_orig:
+        synth_idx = np.arange(n_orig, len(y_curr))
+        if match_train_size:
+            y_tr_orig = y_arr[idx_train]
+            # Approximate balanced target count if SMOTE-like oversampling was used
+            target_synth = max(0, int((y_tr_orig == 0).sum() - (y_tr_orig == 1).sum()))
+            if target_synth < len(synth_idx):
+                rng = np.random.default_rng(random_state)
+                synth_idx = rng.choice(synth_idx, size=target_synth, replace=False)
+        train_idx = np.concatenate([idx_train, synth_idx])
+    else:
+        train_idx = idx_train
+
+    est = clone(estimator_proto)
+    est.fit(X_curr[train_idx], y_curr[train_idx])
+    return est.predict_proba(X_curr[idx_test])[:, 1]
+
+
+def audit(
+    pipeline: Any,
+    X: Union[pd.DataFrame, np.ndarray],
+    y: Union[pd.Series, np.ndarray],
+    cv: int = 5,
+    n_repeats: int = 2,
+    metric: str = "pr_auc",
+    match_train_size: bool = True,
+    random_state: int = 42,
+) -> AuditReport:
+    """Audit any scikit-learn or imbalanced-learn pipeline for pre-split leakage.
+
+    Parameters
+    ----------
+    pipeline : sklearn/imblearn Pipeline
+        Pipeline whose final step supports `predict_proba`.
+    X : array-like or DataFrame of shape (n_samples, n_features)
+        Feature matrix.
+    y : array-like of shape (n_samples,)
+        Binary target labels (0/1).
+    cv : int, default=5
+        Number of stratified folds per repeat.
+    n_repeats : int, default=2
+        Number of repeats for RepeatedStratifiedKFold.
+    metric : {'pr_auc', 'roc_auc'}, default='pr_auc'
+        Evaluation metric.
+    match_train_size : bool, default=True
+        Match leaked synthetic sample count to honest training fold size.
+    random_state : int, default=42
+        Random state for CV splitter and synthetic subsampling.
+    """
+    if not hasattr(pipeline, "steps") or len(pipeline.steps) < 1:
+        raise ValueError("`pipeline` must be a sklearn or imblearn Pipeline with at least 1 step.")
+
+    X_df = pd.DataFrame(X) if not isinstance(X, pd.DataFrame) else X
+    n_dups = int(X_df.duplicated().sum())
+    X_arr = np.asarray(X_df, dtype=np.float64)
+    y_arr = np.asarray(y, dtype=int)
+
+    rskf = RepeatedStratifiedKFold(n_splits=cv, n_repeats=n_repeats, random_state=random_state)
+    records: List[Dict[str, float]] = []
+
+    for fold_id, (idx_tr, idx_te) in enumerate(rskf.split(X_arr, y_arr)):
+        # Honest: full pipeline fit strictly inside training fold
+        honest_pipe = clone(pipeline)
+        honest_pipe.fit(X_arr[idx_tr], y_arr[idx_tr])
+        p_honest = honest_pipe.predict_proba(X_arr[idx_te])[:, 1]
+        s_honest = _score_predictions(y_arr[idx_te], p_honest, metric)
+
+        # Leaked (row-identical A'): pre-estimator steps fit on full (X, y)
+        p_leaky = _run_pre_split_leaky_fold(
+            pipeline, X_arr, y_arr, idx_tr, idx_te,
+            match_train_size=match_train_size, random_state=random_state + fold_id,
+        )
+        s_leaky = _score_predictions(y_arr[idx_te], p_leaky, metric)
+
+        records.append({
+            "fold": fold_id,
+            "honest_score": s_honest,
+            "leaky_score": s_leaky,
+            "inflation": s_leaky - s_honest,
+        })
+
+    fold_df = pd.DataFrame(records)
+    diffs = fold_df["inflation"].to_numpy()
+    n_folds = len(diffs)
+    mean_inf = float(diffs.mean())
+    std_inf = float(diffs.std(ddof=1)) if n_folds > 1 else 0.0
+    # Nadeau-Bengio corrected SE for repeated k-fold CV
+    se_nb = std_inf * sqrt(1.0 / n_folds + 1.0 / max(1, cv - 1)) if n_folds > 1 else 0.0
+    t_crit = _t_critical(max(1, n_folds - 1))
+    ci_lo = mean_inf - t_crit * se_nb
+    ci_hi = mean_inf + t_crit * se_nb
+
+    return AuditReport(
+        metric=metric,
+        cv=cv,
+        n_repeats=n_repeats,
+        honest_mean=float(fold_df["honest_score"].mean()),
+        honest_std=float(fold_df["honest_score"].std(ddof=1)) if n_folds > 1 else 0.0,
+        leaky_mean=float(fold_df["leaky_score"].mean()),
+        leaky_std=float(fold_df["leaky_score"].std(ddof=1)) if n_folds > 1 else 0.0,
+        inflation_mean=mean_inf,
+        inflation_std=std_inf,
+        ci_95=(ci_lo, ci_hi),
+        duplicate_rows=n_dups,
+        leakage_detected=bool(ci_lo > 0 or n_dups > 0),
+        fold_scores=fold_df,
+    )

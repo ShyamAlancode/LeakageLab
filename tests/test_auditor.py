@@ -1,0 +1,81 @@
+"""Unit tests for the pipeline-agnostic `leakagelab.audit()` API and paired reporting."""
+
+import numpy as np
+import pandas as pd
+import pytest
+from imblearn.over_sampling import SMOTE
+from imblearn.pipeline import Pipeline as ImbPipeline
+from sklearn.ensemble import RandomForestClassifier
+from sklearn.feature_selection import SelectKBest, f_classif
+from sklearn.linear_model import LogisticRegression
+from sklearn.pipeline import Pipeline as SkPipeline
+from sklearn.preprocessing import StandardScaler
+
+import leakagelab
+from leakagelab.reporting import compute_paired_summary
+
+
+def _make_imbalanced_data(n=600, n_features=20, fraud_rate=0.05, seed=42):
+    rng = np.random.RandomState(seed)
+    X = rng.normal(size=(n, n_features))
+    y = (rng.random(n) < fraud_rate).astype(int)
+    # Give minority class a subtle signal on first 2 features
+    X[y == 1, :2] += 1.2
+    return X, y
+
+
+def test_audit_detects_pre_split_smote_leak_on_rf():
+    """Pre-split SMOTE with RF on imbalanced data must show positive inflation."""
+    X, y = _make_imbalanced_data(n=500, n_features=15, fraud_rate=0.06, seed=7)
+    pipe = ImbPipeline([
+        ("scaler", StandardScaler()),
+        ("smote", SMOTE(k_neighbors=3, random_state=42)),
+        ("clf", RandomForestClassifier(n_estimators=20, max_depth=8, random_state=42)),
+    ])
+    report = leakagelab.audit(pipe, X, y, cv=3, n_repeats=1, metric="pr_auc", random_state=42)
+    assert report.leaky_mean > report.honest_mean
+    assert "Inflation" in report.summary()
+    assert len(report.fold_scores) == 3
+
+
+def test_audit_detects_pre_split_feature_selection_leak():
+    """SelectKBest fit on full data with high-dimensional noise inflates score vs honest CV."""
+    rng = np.random.RandomState(0)
+    # High-dimensional noise (p > n) makes pre-split SelectKBest leak strongly
+    X = rng.normal(size=(100, 250))
+    y = np.array([1] * 20 + [0] * 80)
+    pipe = SkPipeline([
+        ("sel", SelectKBest(f_classif, k=10)),
+        ("clf", LogisticRegression(max_iter=500, random_state=0)),
+    ])
+    report = leakagelab.audit(pipe, X, y, cv=5, n_repeats=2, metric="roc_auc", random_state=0)
+    assert report.inflation_mean > 0.10
+    assert report.leakage_detected is True
+
+
+def test_audit_reports_duplicate_rows_warning():
+    X, y = _make_imbalanced_data(n=300, n_features=8, fraud_rate=0.08, seed=1)
+    X_dup = np.vstack([X, X[:5]])
+    y_dup = np.concatenate([y, y[:5]])
+    pipe = SkPipeline([
+        ("scaler", StandardScaler()),
+        ("clf", LogisticRegression(max_iter=500, random_state=1)),
+    ])
+    report = leakagelab.audit(pipe, X_dup, y_dup, cv=3, n_repeats=1)
+    assert report.duplicate_rows == 5
+    assert "duplicate" in report.summary().lower()
+
+
+def test_compute_paired_summary_outputs_nb_ci():
+    per_seed = pd.read_csv("outputs/results_table_per_seed.csv")
+    cost = pd.read_csv("outputs/cost_summary_per_seed.csv")
+    paired = compute_paired_summary(per_seed, cost_df=cost)
+    assert not paired.empty
+    assert set(paired["comparison"]) == {
+        "A' - B (Full Leak)",
+        "A'-Scaler - B (Scaler Only)",
+        "B0 - B (No-SMOTE vs SMOTE)",
+        "B - B0 (OOF Cost USD/fold)",
+    }
+    rf_row = paired[(paired["comparison"] == "A' - B (Full Leak)") & (paired["model"] == "random_forest")].iloc[0]
+    assert rf_row["nb_ci_lo"] > 0
