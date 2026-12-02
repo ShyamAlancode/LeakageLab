@@ -63,7 +63,27 @@ def test_audit_reports_duplicate_rows_warning():
     ])
     report = leakagelab.audit(pipe, X_dup, y_dup, cv=3, n_repeats=1)
     assert report.duplicate_rows == 5
+    assert report.duplicate_warning is True
+    assert report.leakage_detected is False
     assert "duplicate" in report.summary().lower()
+
+
+def test_audit_rejects_undersampler_cleanly():
+    from imblearn.under_sampling import RandomUnderSampler
+
+    X, y = _make_imbalanced_data(n=200, n_features=6, fraud_rate=0.10, seed=3)
+    pipe = ImbPipeline([
+        ("under", RandomUnderSampler(random_state=3)),
+        ("clf", LogisticRegression(max_iter=500, random_state=3)),
+    ])
+    with pytest.raises(ValueError, match="append-style oversamplers"):
+        leakagelab.audit(pipe, X, y, cv=3, n_repeats=1)
+
+
+def test_t_critical_exact_for_large_df():
+    from leakagelab.auditor import _t_critical
+
+    assert _t_critical(50) > 2.00  # exact t_0.975,50 ≈ 2.0086, not 1.96
 
 
 def test_compute_paired_summary_outputs_nb_ci():

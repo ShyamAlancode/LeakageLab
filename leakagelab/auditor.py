@@ -12,30 +12,15 @@ from typing import Any, Dict, List, Optional, Tuple, Union
 import numpy as np
 import pandas as pd
 from imblearn.base import SamplerMixin
+from scipy.stats import t as student_t
 from sklearn.base import clone
 from sklearn.metrics import average_precision_score, roc_auc_score
 from sklearn.model_selection import RepeatedStratifiedKFold
 
 
-_T_CRIT_95 = {
-    1: 12.706, 2: 4.303, 3: 3.182, 4: 2.776, 5: 2.571,
-    6: 2.447, 7: 2.365, 8: 2.306, 9: 2.262, 10: 2.228,
-    14: 2.145, 19: 2.093, 24: 2.064, 29: 2.045,
-}
-
-
 def _t_critical(df: int) -> float:
-    """Two-sided 95% t critical value (exact for common df, normal approx above)."""
-    if df in _T_CRIT_95:
-        return _T_CRIT_95[df]
-    if df <= 30:
-        # Linear interpolation between closest tabulated values
-        keys = sorted(_T_CRIT_95)
-        for lo, hi in zip(keys, keys[1:]):
-            if lo < df < hi:
-                w = (df - lo) / (hi - lo)
-                return _T_CRIT_95[lo] * (1 - w) + _T_CRIT_95[hi] * w
-    return 1.96
+    """Exact two-sided 95% Student-t critical value."""
+    return float(student_t.ppf(0.975, df=max(1, df)))
 
 
 @dataclass
@@ -53,6 +38,7 @@ class AuditReport:
     inflation_std: float
     ci_95: Tuple[float, float]
     duplicate_rows: int
+    duplicate_warning: bool
     leakage_detected: bool
     fold_scores: pd.DataFrame = field(repr=False)
 
@@ -69,6 +55,7 @@ class AuditReport:
             "inflation_std": self.inflation_std,
             "ci_95": self.ci_95,
             "duplicate_rows": self.duplicate_rows,
+            "duplicate_warning": self.duplicate_warning,
             "leakage_detected": self.leakage_detected,
         }
 
@@ -123,8 +110,21 @@ def _run_pre_split_leaky_fold(
         if isinstance(step, SamplerMixin):
             has_sampler = True
             X_res, y_res = step.fit_resample(X_curr, y_curr)
-            X_curr = np.asarray(X_res)
-            y_curr = np.asarray(y_res)
+            X_res_arr = np.asarray(X_res)
+            y_res_arr = np.asarray(y_res)
+            n_before = len(y_curr)
+            if (
+                len(y_res_arr) < n_before
+                or not np.array_equal(y_res_arr[:n_before], y_curr)
+                or not np.allclose(X_res_arr[:n_before], X_curr, rtol=1e-6, atol=1e-6)
+            ):
+                raise ValueError(
+                    f"Sampler {type(step).__name__} dropped or reordered original rows; "
+                    "leakagelab.audit() supports transformers and append-style oversamplers "
+                    "(e.g. SMOTE, RandomOverSampler)."
+                )
+            X_curr = X_res_arr
+            y_curr = y_res_arr
         else:
             X_curr = np.asarray(step.fit_transform(X_curr, y_curr))
 
@@ -232,6 +232,7 @@ def audit(
         inflation_std=std_inf,
         ci_95=(ci_lo, ci_hi),
         duplicate_rows=n_dups,
-        leakage_detected=bool(ci_lo > 0 or n_dups > 0),
+        duplicate_warning=bool(n_dups > 0),
+        leakage_detected=bool(ci_lo > 0),
         fold_scores=fold_df,
     )

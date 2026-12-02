@@ -8,6 +8,6 @@ UCI Breast Cancer,569,37.258,Pre-split Scaling (RF),0.9864,0.9864,-0.0,-0.01,0.0
 UCI Breast Cancer,569,37.258,Pre-split SelectKBest (LR),0.9866,0.9863,-0.03,-0.09,0.04,False
 UCI Breast Cancer,569,37.258,Pre-split PCA (RF),0.9821,0.9826,0.05,-0.37,0.46,False
 ULB Credit Card Fraud,283726,0.167,Pre-split SMOTE (RF),0.791,0.9137,12.27,8.97,15.57,True
-ULB Credit Card Fraud,283726,0.167,Pre-split Scaling (RF),0.8285,0.8285,0.0,0.0,0.0,True
-ULB Credit Card Fraud,283726,0.167,Pre-split SelectKBest (LR),0.7268,0.7268,0.0,-0.28,0.29,True
-ULB Credit Card Fraud,283726,0.167,Pre-split PCA (RF),0.7187,0.7168,-0.19,-2.5,2.13,True
+ULB Credit Card Fraud,283726,0.167,Pre-split Scaling (RF),0.8285,0.8285,0.0,0.0,0.0,False
+ULB Credit Card Fraud,283726,0.167,Pre-split SelectKBest (LR),0.7268,0.7268,0.0,-0.28,0.29,False
+ULB Credit Card Fraud,283726,0.167,Pre-split PCA (RF),0.7187,0.7168,-0.19,-2.5,2.13,False
