@@ -3,6 +3,7 @@
 **Audit scikit-learn or imbalanced-learn pipelines (transformers + append-style oversamplers like `SMOTE` and `RandomOverSampler`) for data leakage — and measure how much your score is inflated.**
 
 [![CI](https://github.com/ShyamAlancode/LeakageLab/actions/workflows/ci.yml/badge.svg)](https://github.com/ShyamAlancode/LeakageLab/actions/workflows/ci.yml)
+[![PyPI version](https://img.shields.io/pypi/v/leakagelab.svg)](https://pypi.org/project/leakagelab/)
 [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/ShyamAlancode/LeakageLab/blob/main/notebooks/01_leakage_audit_walkthrough.ipynb)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
@@ -10,7 +11,7 @@ Many fraud-detection tutorials report **0.999 PR-AUC** because they apply SMOTE 
 
 ![PR-AUC Across Evaluation Setups](outputs/figures/metric_inflation_barchart.png)
 
-### Quick Example (`pip install -e .`)
+### Quick Example (`pip install leakagelab`)
 
 ```python
 import leakagelab
