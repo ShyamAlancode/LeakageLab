@@ -68,16 +68,45 @@ def test_audit_reports_duplicate_rows_warning():
     assert "duplicate" in report.summary().lower()
 
 
-def test_audit_rejects_undersampler_cleanly():
+def test_audit_supports_undersampler_and_hybrid_sampler():
+    from imblearn.combine import SMOTEENN
     from imblearn.under_sampling import RandomUnderSampler
 
-    X, y = _make_imbalanced_data(n=200, n_features=6, fraud_rate=0.10, seed=3)
-    pipe = ImbPipeline([
+    X, y = _make_imbalanced_data(n=300, n_features=6, fraud_rate=0.15, seed=3)
+    pipe_under = ImbPipeline([
+        ("scaler", StandardScaler()),
         ("under", RandomUnderSampler(random_state=3)),
         ("clf", LogisticRegression(max_iter=500, random_state=3)),
     ])
-    with pytest.raises(ValueError, match="append-style oversamplers"):
-        leakagelab.audit(pipe, X, y, cv=3, n_repeats=1)
+    rep_under = leakagelab.audit(pipe_under, X, y, cv=3, n_repeats=1)
+    assert len(rep_under.fold_scores) == 3
+    assert 0.0 <= rep_under.honest_mean <= 1.0
+    assert 0.0 <= rep_under.leaky_mean <= 1.0
+
+    pipe_hybrid = ImbPipeline([
+        ("scaler", StandardScaler()),
+        ("smoteenn", SMOTEENN(random_state=3)),
+        ("clf", LogisticRegression(max_iter=500, random_state=3)),
+    ])
+    rep_hybrid = leakagelab.audit(pipe_hybrid, X, y, cv=3, n_repeats=1)
+    assert len(rep_hybrid.fold_scores) == 3
+    assert 0.0 <= rep_hybrid.leaky_mean <= 1.0
+
+
+def test_audit_supports_multiclass():
+    rng = np.random.RandomState(9)
+    X = rng.normal(size=(180, 6))
+    y = np.array([0] * 100 + [1] * 50 + [2] * 30)
+    X[y == 1, 0] += 1.5
+    X[y == 2, 1] += 1.5
+    pipe = SkPipeline([
+        ("scaler", StandardScaler()),
+        ("clf", LogisticRegression(max_iter=500, random_state=9)),
+    ])
+    rep_pr = leakagelab.audit(pipe, X, y, cv=3, n_repeats=1, metric="pr_auc")
+    rep_roc = leakagelab.audit(pipe, X, y, cv=3, n_repeats=1, metric="roc_auc")
+    assert 0.0 <= rep_pr.honest_mean <= 1.0
+    assert 0.0 <= rep_roc.honest_mean <= 1.0
 
 
 def test_t_critical_exact_for_large_df():

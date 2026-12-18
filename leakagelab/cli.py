@@ -3,6 +3,7 @@
 import argparse
 import json
 import platform
+import sys
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -28,7 +29,83 @@ def _fmt_ci(lo, hi) -> str:
     return f"[{lo:.3f}, {hi:.3f}]"
 
 
+def _audit_csv_main(argv=None) -> None:
+    """Run `leakagelab.audit()` on any CSV file from the command line."""
+    from imblearn.over_sampling import SMOTE, RandomOverSampler
+    from imblearn.pipeline import Pipeline as ImbPipeline
+    from imblearn.under_sampling import RandomUnderSampler
+    from sklearn.preprocessing import RobustScaler, StandardScaler
+
+    from .auditor import audit
+    from .models import get_model
+
+    parser = argparse.ArgumentParser(
+        prog="leakagelab audit",
+        description="Audit a pipeline on any tabular CSV dataset for pre-split leakage.",
+    )
+    parser.add_argument("data_path", type=str, help="Path to input CSV file.")
+    parser.add_argument("--target", type=str, required=True, help="Target column name.")
+    parser.add_argument(
+        "--model",
+        type=str,
+        default="random_forest",
+        choices=["logistic_regression", "random_forest", "lightgbm"],
+    )
+    parser.add_argument(
+        "--sampler",
+        type=str,
+        default="smote",
+        choices=["smote", "ros", "undersample", "none"],
+    )
+    parser.add_argument(
+        "--scaler",
+        type=str,
+        default="robust",
+        choices=["robust", "standard", "none"],
+    )
+    parser.add_argument("--cv", type=int, default=5)
+    parser.add_argument("--n-repeats", type=int, default=2)
+    parser.add_argument("--metric", type=str, default="pr_auc", choices=["pr_auc", "roc_auc"])
+    parser.add_argument("--json", action="store_true", help="Output AuditReport as JSON.")
+    args = parser.parse_args(argv)
+
+    df = pd.read_csv(args.data_path)
+    if args.target not in df.columns:
+        raise ValueError(f"Target column {args.target!r} not found in {args.data_path}.")
+
+    y = df[args.target].to_numpy()
+    X = df.drop(columns=[args.target]).select_dtypes(include=[np.number])
+    if X.shape[1] == 0:
+        raise ValueError("No numeric feature columns found after dropping target.")
+
+    steps = []
+    if args.scaler == "robust":
+        steps.append(("scaler", RobustScaler()))
+    elif args.scaler == "standard":
+        steps.append(("scaler", StandardScaler()))
+
+    if args.sampler == "smote":
+        steps.append(("sampler", SMOTE(random_state=42)))
+    elif args.sampler == "ros":
+        steps.append(("sampler", RandomOverSampler(random_state=42)))
+    elif args.sampler == "undersample":
+        steps.append(("sampler", RandomUnderSampler(random_state=42)))
+
+    steps.append(("clf", get_model(args.model, random_state=42)))
+    pipe = ImbPipeline(steps)
+
+    report = audit(pipe, X, y, cv=args.cv, n_repeats=args.n_repeats, metric=args.metric)
+    if args.json:
+        print(json.dumps(report.to_dict(), indent=2))
+    else:
+        print(report.summary())
+
+
 def main():
+    if len(sys.argv) > 1 and sys.argv[1] == "audit":
+        _audit_csv_main(sys.argv[2:])
+        return
+
     parser = argparse.ArgumentParser(
         description="LeakageLab: Credit-Card Fraud Evaluation Audit"
     )

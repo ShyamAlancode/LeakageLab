@@ -77,6 +77,34 @@ def test_cli_quick_end_to_end(tmp_path, monkeypatch):
     assert meta["dataset"]["rows_after_dedup"] == 300
 
 
+def test_cli_audit_subcommand_json(tmp_path, monkeypatch, capsys):
+    """`leakagelab audit <csv> --target Class --json` should output valid AuditReport JSON."""
+    data_csv = tmp_path / "custom.csv"
+    _make_synthetic_csv(data_csv, n=200, seed=7)
+
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "leakagelab",
+            "audit",
+            str(data_csv),
+            "--target", "Class",
+            "--model", "logistic_regression",
+            "--sampler", "smote",
+            "--cv", "3",
+            "--n-repeats", "1",
+            "--json",
+        ],
+    )
+    cli_main()
+    captured = capsys.readouterr()
+    payload = json.loads(captured.out)
+    assert payload["metric"] == "pr_auc"
+    assert payload["cv"] == 3
+    assert "inflation_mean" in payload
+
+
 def test_visualize_functions_save_figures(tmp_path):
     """All four plotting functions should produce non-empty PNGs."""
     rng = np.random.RandomState(0)

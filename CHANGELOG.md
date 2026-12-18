@@ -1,0 +1,29 @@
+# Changelog
+
+All notable changes to LeakageLab are documented in this file.
+
+## [Unreleased]
+
+### Added
+- Support for undersamplers and hybrid samplers (e.g., `RandomUnderSampler`, `SMOTEENN`) in `leakagelab.audit()`, excluding original test rows from resampled training sets.
+- Multi-class classification support (`pr_auc` macro average and `roc_auc` OvR macro) in `leakagelab.audit()`.
+- `leakagelab audit <csv_path> --target <col>` CLI subcommand for zero-code CSV leakage audits.
+- Updated GitHub Actions (`actions/checkout@v5`, `actions/setup-python@v6`) and PyPI `[project.urls]` metadata in `pyproject.toml`.
+
+## [0.4.0] - 2026-12-18
+
+### Added
+- Pipeline-agnostic `leakagelab.audit(pipeline, X, y)` API with Nadeau–Bengio 95% CIs, duplicate-row detection, custom CV splitter + `groups` support, and `AuditReport`.
+- Cross-dataset leakage taxonomy script (`scripts/run_leakage_taxonomy.py` -> `outputs/leakage_taxonomy.csv`).
+- Public tutorial recipes audit (`scripts/audit_public_recipes.py` -> `outputs/public_recipes_audit.csv`).
+- `CITATION.cff`, `ruff` linting in CI, and expanded CLI/visualization unit tests (41 tests).
+
+### Fixed
+- Eliminated `pytest` warnings (`LOKY_MAX_CPU_COUNT` at package import, feature-name alignment in scaler tests, empty-legend guard in `plot_precision_recall_comparison`, single-seed `std` guard in CLI).
+- Pinned `ruff` lint selection in `pyproject.toml` for consistent CI runs.
+
+## [0.3.0] - 2026-11-30
+
+### Added
+- Full `5×2` `RepeatedStratifiedKFold` ULB Credit Card Fraud audit (`Setup A`, `A'`, `A'-Scaler`, `B0`, `B`, `C0`, `C`) with matched-size row-identical `A'` and 1,000-iter vectorized bootstrap CIs (`bootstrap_fast`).
+- 5-fold OOF financial cost sensitivity analysis (`$5`, `$15`, `$50` FP-only and `$15` all-alerts) and paired Nadeau–Bengio reporting (`outputs/paired_summary.csv`).

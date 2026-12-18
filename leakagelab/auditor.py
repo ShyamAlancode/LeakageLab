@@ -77,12 +77,71 @@ class AuditReport:
         return "\n".join(lines)
 
 
-def _score_predictions(y_true: np.ndarray, y_prob: np.ndarray, metric: str) -> float:
-    if metric == "pr_auc":
-        return float(average_precision_score(y_true, y_prob))
-    if metric == "roc_auc":
-        return float(roc_auc_score(y_true, y_prob))
+def _score_predictions(y_true: np.ndarray, y_prob_matrix: np.ndarray, metric: str) -> float:
+    n_classes = len(np.unique(y_true))
+    if n_classes <= 2:
+        y_prob = y_prob_matrix[:, 1] if y_prob_matrix.ndim == 2 else y_prob_matrix
+        if metric == "pr_auc":
+            return float(average_precision_score(y_true, y_prob))
+        if metric == "roc_auc":
+            return float(roc_auc_score(y_true, y_prob))
+    else:
+        if metric == "pr_auc":
+            return float(average_precision_score(y_true, y_prob_matrix, average="macro"))
+        if metric == "roc_auc":
+            return float(roc_auc_score(y_true, y_prob_matrix, multi_class="ovr", average="macro"))
     raise ValueError(f"Unsupported metric {metric!r}. Choose 'pr_auc' or 'roc_auc'.")
+
+
+def _update_row_origin_after_resample(
+    step: Any,
+    X_curr: np.ndarray,
+    y_curr: np.ndarray,
+    X_res_arr: np.ndarray,
+    y_res_arr: np.ndarray,
+    row_origin: np.ndarray,
+) -> Tuple[np.ndarray, bool]:
+    """Track original row indices across append-style or dropping/reordering samplers.
+
+    Returns (new_row_origin, is_append_only) where synthetic rows are tagged -1.
+    """
+    n_before = len(y_curr)
+    is_append = (
+        len(y_res_arr) >= n_before
+        and np.array_equal(y_res_arr[:n_before], y_curr)
+        and np.allclose(X_res_arr[:n_before], X_curr, rtol=1e-6, atol=1e-6)
+    )
+    if is_append:
+        new_origin = np.full(len(y_res_arr), -1, dtype=int)
+        new_origin[:n_before] = row_origin
+        return new_origin, True
+
+    if hasattr(step, "sample_indices_"):
+        kept = np.asarray(step.sample_indices_, dtype=int)
+        return row_origin[kept], False
+
+    for sub_attr in ("enn_", "tomek_"):
+        sub = getattr(step, sub_attr, None)
+        if sub is not None and hasattr(sub, "sample_indices_"):
+            kept = np.asarray(sub.sample_indices_, dtype=int)
+            new_origin = np.full(len(kept), -1, dtype=int)
+            orig_mask = kept < n_before
+            new_origin[orig_mask] = row_origin[kept[orig_mask]]
+            return new_origin, False
+
+    # Generic fallback: match rounded feature+label tuples against original rows
+    orig_positions = np.where(row_origin >= 0)[0]
+    lookup: Dict[tuple, int] = {}
+    for pos in orig_positions:
+        key = (int(y_curr[pos]), *np.round(X_curr[pos], 6).tolist())
+        lookup.setdefault(key, int(row_origin[pos]))
+
+    new_origin = np.full(len(y_res_arr), -1, dtype=int)
+    for i in range(len(y_res_arr)):
+        key = (int(y_res_arr[i]), *np.round(X_res_arr[i], 6).tolist())
+        if key in lookup:
+            new_origin[i] = lookup[key]
+    return new_origin, False
 
 
 def _run_pre_split_leaky_fold(
@@ -103,6 +162,8 @@ def _run_pre_split_leaky_fold(
     n_orig = len(y_arr)
     X_curr = X_arr.copy()
     y_curr = y_arr.copy()
+    X_test_curr = X_arr[idx_test].copy()
+    row_origin = np.arange(n_orig, dtype=int)
     has_sampler = False
 
     for _, step_proto in pre_steps:
@@ -112,38 +173,32 @@ def _run_pre_split_leaky_fold(
             X_res, y_res = step.fit_resample(X_curr, y_curr)
             X_res_arr = np.asarray(X_res)
             y_res_arr = np.asarray(y_res)
-            n_before = len(y_curr)
-            if (
-                len(y_res_arr) < n_before
-                or not np.array_equal(y_res_arr[:n_before], y_curr)
-                or not np.allclose(X_res_arr[:n_before], X_curr, rtol=1e-6, atol=1e-6)
-            ):
-                raise ValueError(
-                    f"Sampler {type(step).__name__} dropped or reordered original rows; "
-                    "leakagelab.audit() supports transformers and append-style oversamplers "
-                    "(e.g. SMOTE, RandomOverSampler)."
-                )
+            row_origin, _ = _update_row_origin_after_resample(
+                step, X_curr, y_curr, X_res_arr, y_res_arr, row_origin
+            )
             X_curr = X_res_arr
             y_curr = y_res_arr
         else:
             X_curr = np.asarray(step.fit_transform(X_curr, y_curr))
+            X_test_curr = np.asarray(step.transform(X_test_curr))
 
-    if has_sampler and len(y_curr) > n_orig:
-        synth_idx = np.arange(n_orig, len(y_curr))
-        if match_train_size:
+    train_orig_pos = np.where(np.isin(row_origin, idx_train))[0]
+    synth_pos = np.where(row_origin == -1)[0]
+
+    if has_sampler and len(synth_pos) > 0:
+        if match_train_size and len(np.unique(y_arr)) == 2:
             y_tr_orig = y_arr[idx_train]
-            # Approximate balanced target count if SMOTE-like oversampling was used
             target_synth = max(0, int((y_tr_orig == 0).sum() - (y_tr_orig == 1).sum()))
-            if target_synth < len(synth_idx):
+            if target_synth < len(synth_pos):
                 rng = np.random.default_rng(random_state)
-                synth_idx = rng.choice(synth_idx, size=target_synth, replace=False)
-        train_idx = np.concatenate([idx_train, synth_idx])
+                synth_pos = rng.choice(synth_pos, size=target_synth, replace=False)
+        train_idx = np.concatenate([train_orig_pos, synth_pos])
     else:
-        train_idx = idx_train
+        train_idx = train_orig_pos
 
     est = clone(estimator_proto)
     est.fit(X_curr[train_idx], y_curr[train_idx])
-    return est.predict_proba(X_curr[idx_test])[:, 1]
+    return est.predict_proba(X_test_curr)
 
 
 def audit(
@@ -215,7 +270,7 @@ def audit(
         # Honest: full pipeline fit strictly inside training fold
         honest_pipe = clone(pipeline)
         honest_pipe.fit(X_arr[idx_tr], y_arr[idx_tr])
-        p_honest = honest_pipe.predict_proba(X_arr[idx_te])[:, 1]
+        p_honest = honest_pipe.predict_proba(X_arr[idx_te])
         s_honest = _score_predictions(y_arr[idx_te], p_honest, metric)
 
         # Leaked (row-identical A'): pre-estimator steps fit on full (X, y)
