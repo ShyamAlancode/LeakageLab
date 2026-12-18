@@ -199,7 +199,11 @@ def main():
             )
 
     # ── Write run_metadata.json for full reproducibility ───────────────────────
-    import joblib, lightgbm, matplotlib, sklearn, imblearn
+    import imblearn
+    import joblib
+    import lightgbm
+    import matplotlib
+    import sklearn
     meta = {
         "leakagelab_version": __version__,
         "timestamp_utc": datetime.now(timezone.utc).isoformat(),

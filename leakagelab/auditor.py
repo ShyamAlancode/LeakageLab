@@ -150,11 +150,12 @@ def audit(
     pipeline: Any,
     X: Union[pd.DataFrame, np.ndarray],
     y: Union[pd.Series, np.ndarray],
-    cv: int = 5,
+    cv: Union[int, Any] = 5,
     n_repeats: int = 2,
     metric: str = "pr_auc",
     match_train_size: bool = True,
     random_state: int = 42,
+    groups: Optional[Union[pd.Series, np.ndarray]] = None,
 ) -> AuditReport:
     """Audit any scikit-learn or imbalanced-learn pipeline for pre-split leakage.
 
@@ -166,16 +167,19 @@ def audit(
         Feature matrix.
     y : array-like of shape (n_samples,)
         Binary target labels (0/1).
-    cv : int, default=5
-        Number of stratified folds per repeat.
+    cv : int or cross-validation splitter, default=5
+        Number of stratified folds per repeat, or any sklearn-compatible CV
+        splitter object implementing ``split(X, y[, groups])``.
     n_repeats : int, default=2
-        Number of repeats for RepeatedStratifiedKFold.
+        Number of repeats for ``RepeatedStratifiedKFold`` when ``cv`` is an int.
     metric : {'pr_auc', 'roc_auc'}, default='pr_auc'
         Evaluation metric.
     match_train_size : bool, default=True
         Match leaked synthetic sample count to honest training fold size.
     random_state : int, default=42
         Random state for CV splitter and synthetic subsampling.
+    groups : array-like of shape (n_samples,), optional
+        Group labels forwarded to ``cv.split(X, y, groups)`` for group splitters.
     """
     if not hasattr(pipeline, "steps") or len(pipeline.steps) < 1:
         raise ValueError("`pipeline` must be a sklearn or imblearn Pipeline with at least 1 step.")
@@ -184,11 +188,30 @@ def audit(
     n_dups = int(X_df.duplicated().sum())
     X_arr = np.asarray(X_df, dtype=np.float64)
     y_arr = np.asarray(y, dtype=int)
+    groups_arr = np.asarray(groups) if groups is not None else None
 
-    rskf = RepeatedStratifiedKFold(n_splits=cv, n_repeats=n_repeats, random_state=random_state)
+    if isinstance(cv, int) and not isinstance(cv, bool):
+        splitter = RepeatedStratifiedKFold(n_splits=cv, n_repeats=n_repeats, random_state=random_state)
+        splits_list = list(splitter.split(X_arr, y_arr))
+        n_splits_cv = cv
+        repeats_report = n_repeats
+    elif callable(getattr(cv, "split", None)) and not isinstance(cv, (str, bytes)):
+        splits_list = list(
+            cv.split(X_arr, y_arr, groups_arr) if groups_arr is not None else cv.split(X_arr, y_arr)
+        )
+        if hasattr(cv, "n_splits"):
+            n_splits_cv = int(cv.n_splits)
+        elif hasattr(cv, "cvargs") and "n_splits" in cv.cvargs:
+            n_splits_cv = int(cv.cvargs["n_splits"])
+        else:
+            n_splits_cv = max(2, len(splits_list))
+        repeats_report = int(getattr(cv, "n_repeats", 1))
+    else:
+        raise ValueError("`cv` must be an int or an object implementing `.split(X, y)`.")
+
     records: List[Dict[str, float]] = []
 
-    for fold_id, (idx_tr, idx_te) in enumerate(rskf.split(X_arr, y_arr)):
+    for fold_id, (idx_tr, idx_te) in enumerate(splits_list):
         # Honest: full pipeline fit strictly inside training fold
         honest_pipe = clone(pipeline)
         honest_pipe.fit(X_arr[idx_tr], y_arr[idx_tr])
@@ -215,15 +238,15 @@ def audit(
     mean_inf = float(diffs.mean())
     std_inf = float(diffs.std(ddof=1)) if n_folds > 1 else 0.0
     # Nadeau-Bengio corrected SE for repeated k-fold CV
-    se_nb = std_inf * sqrt(1.0 / n_folds + 1.0 / max(1, cv - 1)) if n_folds > 1 else 0.0
+    se_nb = std_inf * sqrt(1.0 / n_folds + 1.0 / max(1, n_splits_cv - 1)) if n_folds > 1 else 0.0
     t_crit = _t_critical(max(1, n_folds - 1))
     ci_lo = mean_inf - t_crit * se_nb
     ci_hi = mean_inf + t_crit * se_nb
 
     return AuditReport(
         metric=metric,
-        cv=cv,
-        n_repeats=n_repeats,
+        cv=n_splits_cv,
+        n_repeats=repeats_report,
         honest_mean=float(fold_df["honest_score"].mean()),
         honest_std=float(fold_df["honest_score"].std(ddof=1)) if n_folds > 1 else 0.0,
         leaky_mean=float(fold_df["leaky_score"].mean()),

@@ -42,7 +42,8 @@ def plot_precision_recall_comparison(
     ax.set_ylabel("Precision", fontsize=11)
     ax.set_xlim([0.0, 1.02])
     ax.set_ylim([0.0, 1.05])
-    ax.legend(loc="lower left", frameon=True)
+    if ax.get_legend_handles_labels()[0]:
+        ax.legend(loc="lower left", frameon=True)
     ax.grid(True, linestyle=":", alpha=0.6)
 
     fig.tight_layout()

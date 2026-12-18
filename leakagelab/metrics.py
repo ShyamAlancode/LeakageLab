@@ -2,14 +2,12 @@
 and financial threshold cost analysis for LeakageLab.
 """
 
-from typing import Callable, Dict, List, Optional, Tuple, Union
+from typing import Dict, Optional, Union
 import numpy as np
 import pandas as pd
 from sklearn.metrics import (
     accuracy_score,
     average_precision_score,
-    precision_score,
-    recall_score,
     roc_auc_score,
 )
 
@@ -187,8 +185,6 @@ def financial_threshold_analysis(
 
     thresholds = np.linspace(0.01, 0.999, n_thresholds)
     records = []
-
-    total_possible_fraud_loss = float(np.nansum(amounts[y_true == 1]))
 
     for th in thresholds:
         y_pred = (y_prob >= th).astype(int)

@@ -1,7 +1,6 @@
 """Unit tests for metrics, alert budget, bootstrap CI, and cost analysis."""
 
 import numpy as np
-import pandas as pd
 import pytest
 
 from leakagelab.metrics import (

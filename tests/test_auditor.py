@@ -99,3 +99,29 @@ def test_compute_paired_summary_outputs_nb_ci():
     }
     rf_row = paired[(paired["comparison"] == "A' - B (Full Leak)") & (paired["model"] == "random_forest")].iloc[0]
     assert rf_row["nb_ci_lo"] > 0
+
+
+def test_audit_accepts_custom_cv_splitter_and_groups():
+    from sklearn.model_selection import StratifiedGroupKFold, StratifiedKFold
+
+    X, y = _make_imbalanced_data(n=180, n_features=8, fraud_rate=0.10, seed=5)
+    pipe = SkPipeline([
+        ("scaler", StandardScaler()),
+        ("clf", LogisticRegression(max_iter=500, random_state=5)),
+    ])
+    rep_skf = leakagelab.audit(pipe, X, y, cv=StratifiedKFold(n_splits=3, shuffle=True, random_state=5))
+    assert rep_skf.cv == 3
+    assert rep_skf.n_repeats == 1
+    assert len(rep_skf.fold_scores) == 3
+
+    groups = np.repeat(np.arange(30), 6)
+    rep_grp = leakagelab.audit(pipe, X, y, cv=StratifiedGroupKFold(n_splits=3), groups=groups)
+    assert rep_grp.cv == 3
+    assert len(rep_grp.fold_scores) == 3
+
+
+def test_audit_rejects_invalid_cv():
+    X, y = _make_imbalanced_data(n=100, n_features=6, fraud_rate=0.10, seed=2)
+    pipe = SkPipeline([("clf", LogisticRegression(max_iter=500, random_state=2))])
+    with pytest.raises(ValueError, match="split"):
+        leakagelab.audit(pipe, X, y, cv="invalid")

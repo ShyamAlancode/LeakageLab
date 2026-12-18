@@ -3,7 +3,6 @@
 from math import sqrt
 from typing import Dict, List, Optional
 
-import numpy as np
 import pandas as pd
 
 from .auditor import _t_critical

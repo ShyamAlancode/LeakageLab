@@ -42,7 +42,8 @@ def test_load_creditcard_data_drop_duplicates(sample_df):
     # Inject 10 duplicate rows and verify the loader strips them.
     df_dup = pd.concat([sample_df, sample_df.iloc[:10]], ignore_index=True)
 
-    import io, unittest.mock as mock
+    import io
+    import unittest.mock as mock
     csv_buf = io.StringIO()
     df_dup.to_csv(csv_buf, index=False)
     csv_buf.seek(0)
@@ -116,7 +117,6 @@ def test_temporal_split_no_time_overlap(sample_df):
     split_time = splits["split_time"]
     # Reconstruct raw Time values from the original df via index positions
     # The train set covers the first 80% of rows sorted by Time
-    n = len(sample_df)
     sorted_df = sample_df.sort_values("Time").reset_index(drop=True)
     max_train_time = sorted_df.iloc[:400]["Time"].max()
     min_test_time = sorted_df.iloc[400:]["Time"].min()
@@ -165,19 +165,9 @@ def test_a_prime_train_contains_no_original_test_rows(sample_df):
     Synthetic SMOTE rows are allowed — only original test rows are forbidden.
     """
     ap = create_row_identical_leaked_dataset(sample_df, test_size=0.2, random_state=42)
-    b = split_random_with_scaler(sample_df, test_size=0.2, random_state=42)
 
-    # Fingerprint: (y_test, amount_test) pairs from Setup B (= A' test rows)
-    test_fingerprints = set(
-        zip(b["y_test"].to_numpy().tolist(), b["amount_test"].round(6).to_numpy().tolist())
-    )
-
-    # Check none of the A' training rows — with their raw amount recovered from
-    # Amount_scaled — match a test fingerprint.
-    # We use y_train values paired with Amount_scaled as a proxy fingerprint;
-    # the scaler is deterministic so scaled values uniquely identify original rows.
-    # For original rows in training, compare y values only: synthetic rows are distinct.
-    # Simpler: re-split to get idx_train and idx_test, verify no overlap.
+    # Check none of the A' training rows overlap with test rows by original index.
+    # Original indices must be disjoint; synthetic SMOTE rows are distinct.
     n = len(sample_df)
     from sklearn.model_selection import train_test_split as tts
     y_raw = sample_df["Class"].astype(int)

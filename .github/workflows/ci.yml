@@ -23,5 +23,8 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r requirements-dev.txt
 
+      - name: Lint with ruff
+        run: python -m ruff check leakagelab tests scripts run_audit.py
+
       - name: Run unit tests
         run: python -m pytest tests -v

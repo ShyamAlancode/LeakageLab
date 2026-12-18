@@ -1,0 +1,19 @@
+cff-version: 1.2.0
+title: "LeakageLab: Auditing Data Leakage, Evaluation Bias, and Financial Cost in Imbalanced ML"
+message: "If you use this software, please cite it using the metadata from this file."
+type: software
+authors:
+  - given-names: "Shyam"
+    family-names: "Alan"
+repository-code: "https://github.com/ShyamAlancode/LeakageLab"
+url: "https://github.com/ShyamAlancode/LeakageLab"
+license: MIT
+version: "0.4.0"
+date-released: "2026-12-18"
+keywords:
+  - data-leakage
+  - smote
+  - imbalanced-learning
+  - fraud-detection
+  - cross-validation
+  - scikit-learn
