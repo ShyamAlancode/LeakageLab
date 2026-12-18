@@ -35,3 +35,6 @@ include = ["leakagelab*"]
 
 [tool.pytest.ini_options]
 pythonpath = ["."]
+filterwarnings = [
+    "ignore:scipy\\.optimize.*The `disp` and `iprint` options:DeprecationWarning:sklearn\\.linear_model\\._logistic",
+]

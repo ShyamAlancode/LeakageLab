@@ -5,7 +5,7 @@ from typing import Dict, Optional, Union
 import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
-from sklearn.metrics import precision_recall_curve, roc_curve
+from sklearn.metrics import precision_recall_curve
 
 # Styling configuration
 plt.style.use("seaborn-v0_8-whitegrid" if "seaborn-v0_8-whitegrid" in plt.style.available else "default")
@@ -68,7 +68,6 @@ def plot_metric_inflation_barchart(
 
     models = [m for m in summary_df["model"].unique() if m != "—"]
     x = np.arange(len(models))
-    width = 0.20
 
     setups_meta = [
         ("A:", "Setup A (Leaked, ~50% Fraud Test)", "#d9534f"),

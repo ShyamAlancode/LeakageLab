@@ -62,7 +62,7 @@ def test_scaler_fit_on_train_only(sample_df):
     scaler = splits["scaler"]
 
     # Reapply the returned scaler to the raw test amounts
-    test_amount_raw = splits["amount_test"].to_numpy().reshape(-1, 1)
+    test_amount_raw = splits["amount_test"].to_frame(name="Amount")
     expected_scaled = scaler.transform(test_amount_raw).ravel()
 
     actual_scaled = splits["X_test"]["Amount_scaled"].to_numpy()
@@ -91,7 +91,7 @@ def test_temporal_scaler_fit_on_train_only(sample_df):
     """Same guarantee for the temporal split."""
     splits = split_temporal_with_scaler(sample_df, train_frac=0.8)
     scaler = splits["scaler"]
-    test_amount_raw = splits["amount_test"].to_numpy().reshape(-1, 1)
+    test_amount_raw = splits["amount_test"].to_frame(name="Amount")
     expected = scaler.transform(test_amount_raw).ravel()
     actual = splits["X_test"]["Amount_scaled"].to_numpy()
     np.testing.assert_allclose(actual, expected, rtol=1e-6)
