@@ -6,6 +6,6 @@ os.environ.setdefault("LOKY_MAX_CPU_COUNT", "4")
 
 from .auditor import AuditReport, audit
 
-__version__ = "0.4.0"
+__version__ = "0.5.0"
 __all__ = ["AuditReport", "audit", "__version__"]
 

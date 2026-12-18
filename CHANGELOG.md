@@ -4,6 +4,8 @@ All notable changes to LeakageLab are documented in this file.
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-18
+
 ### Added
 - Support for undersamplers and hybrid samplers (e.g., `RandomUnderSampler`, `SMOTEENN`) in `leakagelab.audit()`, excluding original test rows from resampled training sets.
 - Multi-class classification support (`pr_auc` macro average and `roc_auc` OvR macro) in `leakagelab.audit()`.
