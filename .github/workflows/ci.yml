@@ -13,7 +13,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        python-version: ["3.10", "3.11", "3.12", "3.13"]
+        python-version: ["3.10", "3.11", "3.12"]
     steps:
       - uses: actions/checkout@v5
 
@@ -38,11 +38,15 @@ jobs:
     # What `pip install leakagelab` users actually get: newest allowed deps, installed as a package.
     name: fresh install (latest deps) + CLI smoke
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.12", "3.13"]
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-python@v6
         with:
-          python-version: "3.12"
+          python-version: ${{ matrix.python-version }}
       - name: Install package (not editable) + test tools
         run: |
           python -m pip install --upgrade pip
@@ -53,5 +57,8 @@ jobs:
           leakagelab audit --help
       - name: Run tests against the installed package
         run: |
-          mkdir /tmp/t && cp -r tests /tmp/t/ && cd /tmp/t
+          mkdir -p /tmp/t/outputs
+          cp -r tests /tmp/t/
+          cp outputs/results_table_per_seed.csv outputs/cost_summary_per_seed.csv /tmp/t/outputs/
+          cd /tmp/t
           python -m pytest tests -q -p no:cacheprovider
