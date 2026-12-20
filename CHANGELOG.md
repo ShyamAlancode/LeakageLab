@@ -4,6 +4,8 @@ All notable changes to LeakageLab are documented in this file.
 
 ## [Unreleased]
 
+## [0.5.1] - 2026-12-20
+
 ### Fixed
 - `leakagelab.audit()`: Fixed `match_train_size` for flipped minority labels (`0`) and non-`'auto'` sampling strategies via `imblearn.utils.check_sampling_strategy`, used exact test/train ratio for Nadeau–Bengio SE, raised on `groups=` with integer `cv` and missing test-fold classes, and supported `"passthrough"`/`None` steps and sparse transformers.
 - `leakagelab.cli` & `experiments.py`: Ensured off-grid `--cost-per-alert` values (e.g., `20`) are included in OOF cost scenarios, added a data fingerprint to `--resume` cache keys, exited `2` on invalid CLI inputs with stderr warnings for dropped non-numeric columns, and warned when `len(seeds) > 10`.
