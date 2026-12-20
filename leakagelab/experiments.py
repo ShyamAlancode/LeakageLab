@@ -178,12 +178,24 @@ def _build_kfold_splits(
 _TUNING_VERSION = "pre_smote_v1"
 
 
+def _data_fingerprint(df: pd.DataFrame, *index_arrays: Optional[np.ndarray]) -> str:
+    """Short hash of the dataset (+ optional split indices) so --resume never serves stale results."""
+    h = hashlib.sha1()
+    h.update(pd.util.hash_pandas_object(df, index=False).to_numpy().tobytes())
+    h.update(str(df.shape).encode())
+    for a in index_arrays:
+        if a is not None:
+            h.update(np.asarray(a, dtype=np.int64).tobytes())
+    return h.hexdigest()[:12]
+
+
 def _config_tag(
     models: List[str],
     n_bootstrap: int,
     alert_rate: float,
     train_frac: float = 0.8,
     tuning_version: str = _TUNING_VERSION,
+    data_tag: str = "",
 ) -> str:
     """Short deterministic hash of experiment & model hyperparameters for cache filenames."""
     model_params = {m: get_model(m).get_params() for m in models}
@@ -194,6 +206,7 @@ def _config_tag(
             "alert_rate": alert_rate,
             "train_frac": train_frac,
             "tuning_version": tuning_version,
+            "data": data_tag,
             "params": model_params,
         },
         sort_keys=True,
@@ -230,7 +243,7 @@ def _run_seed_a(
     resume: bool,
 ) -> Tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame, Optional[Dict], Optional[Dict], Optional[Dict]]:
     """Run Setup A, A' (matched-size row-identical), and A'-Scaler for one fold."""
-    cfg = _config_tag(models, n_bootstrap, alert_rate)
+    cfg = _config_tag(models, n_bootstrap, alert_rate, data_tag=_data_fingerprint(df, idx_train, idx_test))
     a_csv = ap_csv = aps_csv = a_npz = ap_npz = aps_npz = None
     if partial_dir is not None:
         partial_dir = Path(partial_dir)
@@ -417,7 +430,10 @@ def _run_seed(
     idx_test: Optional[np.ndarray] = None,
 ) -> Tuple[pd.DataFrame, Optional[Dict[str, Dict[str, np.ndarray]]]]:
     """Run all models for one fold/seed of Setup B/B0/C/C0 (bootstraps every fold)."""
-    cfg = _config_tag(models, n_bootstrap, alert_rate, train_frac=train_frac)
+    cfg = _config_tag(
+        models, n_bootstrap, alert_rate, train_frac=train_frac,
+        data_tag=_data_fingerprint(df, idx_train, idx_test),
+    )
     csv_path = npz_path = None
     if partial_dir is not None:
         partial_dir = Path(partial_dir)
@@ -732,7 +748,9 @@ def evaluate_oof_cost_across_seeds(
         }
 
     kfold_splits = _build_kfold_splits(df, n_splits=5, n_repeats=2, max_folds=len(seeds))
-    scenarios: List[Tuple[float, str]] = [(c, "fp_only") for c in cost_grid] + [
+    # Always include the primary scenario, even when --cost-per-alert is not in cost_grid
+    fp_costs = sorted(set(cost_grid) | {cost_per_investigation})
+    scenarios: List[Tuple[float, str]] = [(c, "fp_only") for c in fp_costs] + [
         (cost_per_investigation, "all_alerts")
     ]
     oof_cfg = hashlib.sha1(
@@ -742,6 +760,8 @@ def evaluate_oof_cost_across_seeds(
                 "cost_per_investigation": cost_per_investigation,
                 "cost_grid": list(cost_grid),
                 "lgbm": fixed_lgbm_params,
+                "data": _data_fingerprint(df),
+                "n_seeds": len(seeds),
             },
             sort_keys=True,
         ).encode("utf-8")

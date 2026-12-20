@@ -21,11 +21,28 @@ jobs:
         with:
           python-version: "3.11"
 
-      - name: Install build
-        run: python -m pip install --upgrade pip build
+      - name: Install build tooling
+        run: python -m pip install --upgrade pip build twine pytest
+
+      - name: Check tag matches package version
+        run: |
+          python - <<'PY'
+          import os, tomllib
+          v = tomllib.load(open("pyproject.toml", "rb"))["project"]["version"]
+          tag = os.environ["GITHUB_REF_NAME"].lstrip("v")
+          assert v == tag, f"release tag {tag!r} != pyproject version {v!r}"
+          PY
 
       - name: Build package
         run: python -m build
+
+      - name: Validate distributions
+        run: twine check dist/*
+
+      - name: Smoke-test the built wheel
+        run: |
+          pip install dist/*.whl
+          leakagelab audit --help
 
       - name: Publish to PyPI
         uses: pypa/gh-action-pypi-publish@release/v1

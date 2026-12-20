@@ -69,14 +69,24 @@ def _audit_csv_main(argv=None) -> None:
     parser.add_argument("--json", action="store_true", help="Output AuditReport as JSON.")
     args = parser.parse_args(argv)
 
+    if not Path(args.data_path).is_file():
+        parser.error(f"data file not found: {args.data_path}")
     df = pd.read_csv(args.data_path)
     if args.target not in df.columns:
-        raise ValueError(f"Target column {args.target!r} not found in {args.data_path}.")
+        parser.error(f"target column {args.target!r} not found in {args.data_path}.")
+    if not pd.api.types.is_numeric_dtype(df[args.target]):
+        parser.error(f"target column {args.target!r} must be numeric class ids (e.g. 0/1), got {df[args.target].dtype}.")
 
     y = df[args.target].to_numpy()
-    X = df.drop(columns=[args.target]).select_dtypes(include=[np.number])
+    feats = df.drop(columns=[args.target])
+    X = feats.select_dtypes(include=[np.number])
+    dropped = [c for c in feats.columns if c not in X.columns]
+    if dropped:
+        print(f"[audit] WARNING: ignoring {len(dropped)} non-numeric column(s): {dropped}", file=sys.stderr)
     if X.shape[1] == 0:
-        raise ValueError("No numeric feature columns found after dropping target.")
+        parser.error("no numeric feature columns found after dropping the target.")
+    if X.isna().any().any():
+        parser.error("numeric features contain NaN; impute or drop them first (SMOTE/scalers reject NaN).")
 
     steps = []
     if args.scaler == "robust":
@@ -142,7 +152,15 @@ def main():
     )
     args = parser.parse_args()
 
-    seeds = [int(s.strip()) for s in args.seeds.split(",")]
+    try:
+        seeds = [int(s.strip()) for s in args.seeds.split(",")]
+    except ValueError:
+        parser.error(f"--seeds must be comma-separated integers, got {args.seeds!r}")
+    if not 0.0 < args.alert_rate <= 1.0:
+        parser.error("--alert-rate must be in (0, 1].")
+    if len(seeds) > 10:
+        print("[warn] only 10 RepeatedStratifiedKFold(5x2) folds exist: A'/B/B0 use the first 10; "
+              "extra seeds only add (identical) C/C0 repeats.", file=sys.stderr)
     models = [m.strip() for m in args.models.split(",") if m.strip()]
     cost_models = [m.strip() for m in args.cost_models.split(",") if m.strip()]
     n_boot = 30 if args.quick else args.n_bootstrap

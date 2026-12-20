@@ -16,6 +16,7 @@ from scipy.stats import t as student_t
 from sklearn.base import clone
 from sklearn.metrics import average_precision_score, roc_auc_score
 from sklearn.model_selection import RepeatedStratifiedKFold
+from sklearn.preprocessing import label_binarize
 
 
 def _t_critical(df: int) -> float:
@@ -77,20 +78,37 @@ class AuditReport:
         return "\n".join(lines)
 
 
-def _score_predictions(y_true: np.ndarray, y_prob_matrix: np.ndarray, metric: str) -> float:
-    n_classes = len(np.unique(y_true))
-    if n_classes <= 2:
-        y_prob = y_prob_matrix[:, 1] if y_prob_matrix.ndim == 2 else y_prob_matrix
+def _score_predictions(
+    y_true: np.ndarray,
+    y_prob_matrix: np.ndarray,
+    metric: str,
+    classes: Optional[np.ndarray] = None,
+) -> float:
+    """Score predicted probabilities; ``classes`` are the model's ``classes_`` (column order).
+
+    Raises instead of silently mis-scoring when the test fold does not contain
+    exactly the classes the model was trained on (e.g. an un-stratified splitter).
+    """
+    if metric not in ("pr_auc", "roc_auc"):
+        raise ValueError(f"Unsupported metric {metric!r}. Choose 'pr_auc' or 'roc_auc'.")
+    P = np.asarray(y_prob_matrix, dtype=float)
+    if P.ndim == 1:
+        P = np.column_stack([1.0 - P, P])
+    cls = np.arange(P.shape[1]) if classes is None else np.asarray(classes)
+    seen = np.unique(y_true)
+    if len(seen) != len(cls) or not np.array_equal(np.sort(seen), np.sort(cls)):
+        raise ValueError(
+            f"Test fold contains classes {seen.tolist()} but the model was fit on {cls.tolist()}; "
+            f"{metric} is undefined for this fold. Use a stratified splitter or fewer folds."
+        )
+    if len(cls) == 2:
+        pos = cls[1]  # sklearn convention: columns follow sorted labels, positive = larger label
         if metric == "pr_auc":
-            return float(average_precision_score(y_true, y_prob))
-        if metric == "roc_auc":
-            return float(roc_auc_score(y_true, y_prob))
-    else:
-        if metric == "pr_auc":
-            return float(average_precision_score(y_true, y_prob_matrix, average="macro"))
-        if metric == "roc_auc":
-            return float(roc_auc_score(y_true, y_prob_matrix, multi_class="ovr", average="macro"))
-    raise ValueError(f"Unsupported metric {metric!r}. Choose 'pr_auc' or 'roc_auc'.")
+            return float(average_precision_score(y_true, P[:, 1], pos_label=pos))
+        return float(roc_auc_score(y_true, P[:, 1]))
+    if metric == "pr_auc":
+        return float(average_precision_score(label_binarize(y_true, classes=cls), P, average="macro"))
+    return float(roc_auc_score(y_true, P, multi_class="ovr", average="macro", labels=cls))
 
 
 def _update_row_origin_after_resample(
@@ -144,6 +162,30 @@ def _update_row_origin_after_resample(
     return new_origin, False
 
 
+def _honest_synth_targets(sampler: Any, y_train: np.ndarray) -> Dict[Any, int]:
+    """Synthetic rows PER CLASS that an honest fit of ``sampler`` on ``y_train`` would add.
+
+    Uses imbalanced-learn's own strategy resolution, so it is correct for any
+    minority label, multi-class targets and non-default ``sampling_strategy``
+    (a hard-coded ``n(class 0) - n(class 1)`` is only right for binary + 'auto'
+    + minority label 1). Classes missing from the result are left un-subsampled.
+    """
+    from imblearn.utils import check_sampling_strategy
+
+    try:
+        resolved = check_sampling_strategy(
+            getattr(sampler, "sampling_strategy", "auto"), y_train, "over-sampling"
+        )
+        return {k: int(v) for k, v in resolved.items()}
+    except (ValueError, TypeError):
+        return {}
+
+
+def _dense(a: Any) -> np.ndarray:
+    """Densify sparse transformer output (e.g. OneHotEncoder) instead of crashing."""
+    return a.toarray() if hasattr(a, "toarray") else np.asarray(a)
+
+
 def _run_pre_split_leaky_fold(
     pipeline: Any,
     X_arr: np.ndarray,
@@ -165,11 +207,15 @@ def _run_pre_split_leaky_fold(
     X_test_curr = X_arr[idx_test].copy()
     row_origin = np.arange(n_orig, dtype=int)
     has_sampler = False
+    last_sampler = None
 
     for _, step_proto in pre_steps:
+        if step_proto is None or (isinstance(step_proto, str) and step_proto == "passthrough"):
+            continue
         step = clone(step_proto)
         if isinstance(step, SamplerMixin):
             has_sampler = True
+            last_sampler = step
             X_res, y_res = step.fit_resample(X_curr, y_curr)
             X_res_arr = np.asarray(X_res)
             y_res_arr = np.asarray(y_res)
@@ -179,19 +225,25 @@ def _run_pre_split_leaky_fold(
             X_curr = X_res_arr
             y_curr = y_res_arr
         else:
-            X_curr = np.asarray(step.fit_transform(X_curr, y_curr))
-            X_test_curr = np.asarray(step.transform(X_test_curr))
+            X_curr = _dense(step.fit_transform(X_curr, y_curr))
+            X_test_curr = _dense(step.transform(X_test_curr))
 
     train_orig_pos = np.where(np.isin(row_origin, idx_train))[0]
     synth_pos = np.where(row_origin == -1)[0]
 
     if has_sampler and len(synth_pos) > 0:
-        if match_train_size and len(np.unique(y_arr)) == 2:
-            y_tr_orig = y_arr[idx_train]
-            target_synth = max(0, int((y_tr_orig == 0).sum() - (y_tr_orig == 1).sum()))
-            if target_synth < len(synth_pos):
-                rng = np.random.default_rng(random_state)
-                synth_pos = rng.choice(synth_pos, size=target_synth, replace=False)
+        if match_train_size and last_sampler is not None:
+            targets = _honest_synth_targets(last_sampler, y_arr[idx_train])
+            rng = np.random.default_rng(random_state)
+            kept = []
+            for cls in np.unique(y_curr[synth_pos]):
+                pos_c = synth_pos[y_curr[synth_pos] == cls]
+                n_keep = targets.get(cls)
+                if n_keep is None or n_keep >= len(pos_c):
+                    kept.append(pos_c)
+                else:
+                    kept.append(rng.choice(pos_c, size=int(n_keep), replace=False))
+            synth_pos = np.sort(np.concatenate(kept))
         train_idx = np.concatenate([train_orig_pos, synth_pos])
     else:
         train_idx = train_orig_pos
@@ -245,6 +297,13 @@ def audit(
     y_arr = np.asarray(y, dtype=int)
     groups_arr = np.asarray(groups) if groups is not None else None
 
+    if groups_arr is not None and isinstance(cv, int) and not isinstance(cv, bool):
+        raise ValueError(
+            "`groups` was given but `cv` is an int, which uses RepeatedStratifiedKFold and ignores "
+            "groups (group leakage would persist). Pass a group-aware splitter, e.g. "
+            "cv=StratifiedGroupKFold(n_splits=5)."
+        )
+
     if isinstance(cv, int) and not isinstance(cv, bool):
         splitter = RepeatedStratifiedKFold(n_splits=cv, n_repeats=n_repeats, random_state=random_state)
         splits_list = list(splitter.split(X_arr, y_arr))
@@ -271,14 +330,14 @@ def audit(
         honest_pipe = clone(pipeline)
         honest_pipe.fit(X_arr[idx_tr], y_arr[idx_tr])
         p_honest = honest_pipe.predict_proba(X_arr[idx_te])
-        s_honest = _score_predictions(y_arr[idx_te], p_honest, metric)
+        s_honest = _score_predictions(y_arr[idx_te], p_honest, metric, classes=honest_pipe.classes_)
 
         # Leaked (row-identical A'): pre-estimator steps fit on full (X, y)
         p_leaky = _run_pre_split_leaky_fold(
             pipeline, X_arr, y_arr, idx_tr, idx_te,
             match_train_size=match_train_size, random_state=random_state + fold_id,
         )
-        s_leaky = _score_predictions(y_arr[idx_te], p_leaky, metric)
+        s_leaky = _score_predictions(y_arr[idx_te], p_leaky, metric, classes=honest_pipe.classes_)
 
         records.append({
             "fold": fold_id,
@@ -292,8 +351,10 @@ def audit(
     n_folds = len(diffs)
     mean_inf = float(diffs.mean())
     std_inf = float(diffs.std(ddof=1)) if n_folds > 1 else 0.0
-    # Nadeau-Bengio corrected SE for repeated k-fold CV
-    se_nb = std_inf * sqrt(1.0 / n_folds + 1.0 / max(1, n_splits_cv - 1)) if n_folds > 1 else 0.0
+    # Nadeau-Bengio corrected SE: sqrt(1/J + n_test/n_train). Use the ACTUAL mean test/train size
+    # ratio of the splits (equals 1/(k-1) for k-fold, but is wrong for ShuffleSplit / TimeSeriesSplit).
+    ratio_te_tr = float(np.mean([len(te) / len(tr) for tr, te in splits_list]))
+    se_nb = std_inf * sqrt(1.0 / n_folds + ratio_te_tr) if n_folds > 1 else 0.0
     t_crit = _t_critical(max(1, n_folds - 1))
     ci_lo = mean_inf - t_crit * se_nb
     ci_hi = mean_inf + t_crit * se_nb

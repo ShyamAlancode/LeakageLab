@@ -175,7 +175,7 @@ LeakageLab/
 │   ├── audit_public_recipes.py # Audit 4 common tutorial/Kaggle recipes on ULB Fraud
 │   ├── rerun_lgbm_only.py   # LightGBM-only rerun & table merge helper
 │   └── run_leakage_taxonomy.py
-├── tests/                   # 37 synthetic unit & smoke tests
+├── tests/                   # 56 synthetic unit, regression & smoke tests
 ├── outputs/                 # results_table.md, paired_summary.csv, leakage_taxonomy.csv, public_recipes_audit.csv, figures/
 ├── requirements.txt
 ├── requirements-dev.txt

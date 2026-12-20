@@ -63,7 +63,9 @@ def calculate_metrics(
     k_alerts = max(1, int(n_samples * alert_rate))
 
     # Get indices of top k highest fraud probabilities
-    top_k_indices = np.argsort(y_prob)[::-1][:k_alerts]
+    # Stable descending order: deterministic across numpy versions/CPUs and identical to
+    # bootstrap_fast's tie-breaking (np.argsort(...)[::-1] reverses tie order and is not stable).
+    top_k_indices = np.argsort(-y_prob, kind="stable")[:k_alerts]
     top_k_labels = y_true[top_k_indices]
 
     tp_at_budget = int(np.sum(top_k_labels))
@@ -254,6 +256,8 @@ def bootstrap_fast(
     y_true = np.asarray(y_true, dtype=int)
     y_prob = np.asarray(y_prob, dtype=float)
     n = len(y_true)
+    if not 0.0 < alert_rate <= 1.0:
+        raise ValueError(f"alert_rate must be in (0, 1], got {alert_rate!r}")
     k = max(1, int(n * alert_rate))
 
     order = np.argsort(-y_prob, kind="stable")
