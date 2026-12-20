@@ -102,7 +102,7 @@ def _score_predictions(
             f"{metric} is undefined for this fold. Use a stratified splitter or fewer folds."
         )
     if len(cls) == 2:
-        pos = cls[1]
+        pos = cls[1]  # sklearn convention: columns follow sorted labels, positive = larger label
         if metric == "pr_auc":
             return float(average_precision_score(y_true, P[:, 1], pos_label=pos))
         return float(roc_auc_score(y_true, P[:, 1]))
@@ -147,6 +147,7 @@ def _update_row_origin_after_resample(
             new_origin[orig_mask] = row_origin[kept[orig_mask]]
             return new_origin, False
 
+    # Generic fallback: match rounded feature+label tuples against original rows
     orig_positions = np.where(row_origin >= 0)[0]
     lookup: Dict[tuple, int] = {}
     for pos in orig_positions:
@@ -325,11 +326,13 @@ def audit(
     records: List[Dict[str, float]] = []
 
     for fold_id, (idx_tr, idx_te) in enumerate(splits_list):
+        # Honest: full pipeline fit strictly inside training fold
         honest_pipe = clone(pipeline)
         honest_pipe.fit(X_arr[idx_tr], y_arr[idx_tr])
         p_honest = honest_pipe.predict_proba(X_arr[idx_te])
         s_honest = _score_predictions(y_arr[idx_te], p_honest, metric, classes=honest_pipe.classes_)
 
+        # Leaked (row-identical A'): pre-estimator steps fit on full (X, y)
         p_leaky = _run_pre_split_leaky_fold(
             pipeline, X_arr, y_arr, idx_tr, idx_te,
             match_train_size=match_train_size, random_state=random_state + fold_id,
@@ -348,6 +351,8 @@ def audit(
     n_folds = len(diffs)
     mean_inf = float(diffs.mean())
     std_inf = float(diffs.std(ddof=1)) if n_folds > 1 else 0.0
+    # Nadeau-Bengio corrected SE: sqrt(1/J + n_test/n_train). Use the ACTUAL mean test/train size
+    # ratio of the splits (equals 1/(k-1) for k-fold, but is wrong for ShuffleSplit / TimeSeriesSplit).
     ratio_te_tr = float(np.mean([len(te) / len(tr) for tr, te in splits_list]))
     se_nb = std_inf * sqrt(1.0 / n_folds + ratio_te_tr) if n_folds > 1 else 0.0
     t_crit = _t_critical(max(1, n_folds - 1))
