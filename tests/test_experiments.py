@@ -14,7 +14,7 @@ def small_temporal_df():
         "Time": np.arange(n, dtype=float),
         **{f"V{i}": rng.normal(size=n) for i in range(1, 29)},
         "Amount": rng.exponential(50, size=n),
-        "Class": np.array([1 if i % 20 == 0 else 0 for i in range(n)]),  # 20 frauds (5%)
+        "Class": np.array([1 if i % 20 == 0 else 0 for i in range(n)]),
     })
 
 
@@ -129,14 +129,12 @@ def test_oof_cost_smote_stays_inside_folds_and_sensitivity(small_temporal_df):
         cost_per_investigation=15.0,
     )
     assert set(primary_df["kind"]) == {"b", "b0", "c", "c0"}
-    # Verify B/B0 flag_nothing_loss matches exact original test fraud amounts (no synthetic rows in test)
     _, tr0, te0 = _build_kfold_splits(small_temporal_df, n_splits=5, n_repeats=2, max_folds=1)[0]
     sp_b = split_from_indices_with_scaler(small_temporal_df, tr0, te0)
     expected_fn_loss = float(sp_b["amount_test"][sp_b["y_test"] == 1].sum())
     b_row = primary_df[primary_df["kind"] == "b"].iloc[0]
     assert b_row["flag_nothing_loss"] == pytest.approx(expected_fn_loss)
 
-    # Verify sensitivity scenarios ($5, $15, $50 fp_only + $15 all_alerts)
     combos = set(zip(sens_df["cost_per_alert"], sens_df["cost_mode"]))
     assert combos == {(5.0, "fp_only"), (15.0, "fp_only"), (50.0, "fp_only"), (15.0, "all_alerts")}
 

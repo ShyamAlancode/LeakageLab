@@ -33,11 +33,11 @@ from leakagelab.data import _raw_features, load_creditcard_data
 
 def _datasets():
     digits = load_digits()
-    y_dig = (digits.target == 8).astype(int)  # 9.7% minority class
+    y_dig = (digits.target == 8).astype(int)
     yield "UCI Digits (8 vs rest)", digits.data, y_dig
 
     bc = load_breast_cancer()
-    y_bc = (bc.target == 0).astype(int)  # malignant = 1 (37.3%)
+    y_bc = (bc.target == 0).astype(int)
     yield "UCI Breast Cancer", bc.data, y_bc
 
     try:

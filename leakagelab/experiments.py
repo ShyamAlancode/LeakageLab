@@ -37,7 +37,6 @@ from .models import SUPPORTED_MODELS, get_model, tune_lightgbm_on_inner_val
 
 logger = logging.getLogger(__name__)
 
-# Columns expected by the results table
 _RESULT_COLS = [
     "setup", "model", "seed",
     "accuracy", "roc_auc", "pr_auc",
@@ -73,7 +72,6 @@ def _result_row(
         "recall_ci_hi": boot["recall_at_budget"]["ci_upper"] if boot else nan,
         "precision_at_budget": base["precision_at_budget"],
         "alerts_count": base["alerts_count"],
-        # Max achievable recall given the alert count and the number of test frauds
         "budget_cap": min(1.0, base["alerts_count"] / max(1, base["total_frauds"])),
         "frauds_caught": base["frauds_caught"],
         "test_frauds": base["total_frauds"],
@@ -279,7 +277,6 @@ def _run_seed_a(
                 return res_a, res_ap, res_aps, preds_a, preds_ap, preds_aps
             print(f"  [resume] A/A'/A'-Scaler fold={seed}: checkpoint invalid/stale, recomputing", flush=True)
 
-    # Tune LightGBM once per fold on honest pre-SMOTE original training rows
     lgbm_params: Optional[Dict[str, Any]] = None
     if any(m.lower() == "lightgbm" for m in models):
         base_split = split_from_indices_with_scaler(df, idx_train, idx_test)
@@ -290,7 +287,6 @@ def _run_seed_a(
             random_state=seed,
         )
 
-    # Setup A: SMOTE + scaler on full data, then split (~50% fraud test set)
     splits_a = create_leaked_dataset(df, test_size=0.2, random_state=42 + seed)
     rows_a, preds_a = [], {}
     for m in models:
@@ -306,7 +302,6 @@ def _run_seed_a(
         rows_a.append(row_a)
         preds_a[m] = p_a
 
-    # Setup A': Matched-size row-identical test rows as Setup B
     splits_ap = create_row_identical_leaked_dataset(
         df, random_state=42 + seed, idx_train=idx_train, idx_test=idx_test, match_train_size=True
     )
@@ -324,7 +319,6 @@ def _run_seed_a(
         rows_ap.append(row_ap)
         preds_ap[m] = p_ap
 
-    # Setup A'-Scaler: Scaler-only leak on full data, SMOTE on train only, row-identical test
     splits_aps = create_scaler_only_leaked_dataset(
         df, random_state=42 + seed, idx_train=idx_train, idx_test=idx_test
     )
@@ -392,10 +386,6 @@ def run_experiment_setup_a_and_a_prime(
     )
 
 
-# --------------------------------------------------------------------------
-# B and C: one task per seed, optionally parallel, with per-seed checkpoints
-# --------------------------------------------------------------------------
-
 def _expected_label(kind: str) -> str:
     return {
         "b": _B_LABEL,
@@ -416,7 +406,7 @@ def _smote_resample(X, y, random_state: int):
 
 
 def _run_seed(
-    kind: str,                     # "b", "b_nosmote", "c", "c_nosmote"
+    kind: str,
     df: pd.DataFrame,
     seed: int,
     models: List[str],
@@ -470,7 +460,6 @@ def _run_seed(
         splits = split_temporal_with_scaler(df, train_frac=train_frac)
         label = _C_LABEL if use_smote else _C0_LABEL
 
-    # Tune LightGBM on pre-SMOTE original training rows before applying SMOTE
     lgbm_params: Optional[Dict[str, Any]] = None
     if any(m.lower() == "lightgbm" for m in models):
         lgbm_params = tune_lightgbm_on_inner_val(
@@ -622,7 +611,6 @@ def _all_genuine_baseline(
     n_fraud = int(y_te.sum())
     k = max(1, int(n * alert_rate))
 
-    # All-genuine: predict P(fraud)=0 for every transaction
     y_prob_zero = np.zeros(n)
     base_zero = calculate_metrics(y_te, y_prob_zero, alert_rate=alert_rate)
 
@@ -632,7 +620,7 @@ def _all_genuine_baseline(
         "seed": random_state,
         "accuracy": base_zero["accuracy"],
         "roc_auc": 0.5,
-        "pr_auc": float(n_fraud / n),   # AP of a constant predictor ≈ prevalence
+        "pr_auc": float(n_fraud / n),
         "pr_auc_ci_lo": np.nan,
         "pr_auc_ci_hi": np.nan,
         "recall_at_budget": 0.0,
@@ -748,7 +736,6 @@ def evaluate_oof_cost_across_seeds(
         }
 
     kfold_splits = _build_kfold_splits(df, n_splits=5, n_repeats=2, max_folds=len(seeds))
-    # Always include the primary scenario, even when --cost-per-alert is not in cost_grid
     fp_costs = sorted(set(cost_grid) | {cost_per_investigation})
     scenarios: List[Tuple[float, str]] = [(c, "fp_only") for c in fp_costs] + [
         (cost_per_investigation, "all_alerts")
@@ -856,7 +843,6 @@ def evaluate_oof_cost_across_seeds(
                     if is_temporal:
                         scored[val_idx] = True
 
-                # Fit once on 100% of X_train and predict on X_test
                 X_full, y_full = (
                     _smote_resample(X_tr, y_tr, random_state=42 + seed)
                     if use_smote else (X_tr, y_tr)

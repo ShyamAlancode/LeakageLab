@@ -19,7 +19,6 @@ def _make_imbalanced_data(n=600, n_features=20, fraud_rate=0.05, seed=42):
     rng = np.random.RandomState(seed)
     X = rng.normal(size=(n, n_features))
     y = (rng.random(n) < fraud_rate).astype(int)
-    # Give minority class a subtle signal on first 2 features
     X[y == 1, :2] += 1.2
     return X, y
 
@@ -41,7 +40,6 @@ def test_audit_detects_pre_split_smote_leak_on_rf():
 def test_audit_detects_pre_split_feature_selection_leak():
     """SelectKBest fit on full data with high-dimensional noise inflates score vs honest CV."""
     rng = np.random.RandomState(0)
-    # High-dimensional noise (p > n) makes pre-split SelectKBest leak strongly
     X = rng.normal(size=(100, 250))
     y = np.array([1] * 20 + [0] * 80)
     pipe = SkPipeline([
@@ -112,7 +110,7 @@ def test_audit_supports_multiclass():
 def test_t_critical_exact_for_large_df():
     from leakagelab.auditor import _t_critical
 
-    assert _t_critical(50) > 2.00  # exact t_0.975,50 ≈ 2.0086, not 1.96
+    assert _t_critical(50) > 2.00
 
 
 def test_compute_paired_summary_outputs_nb_ci():

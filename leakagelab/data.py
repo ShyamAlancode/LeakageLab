@@ -92,12 +92,11 @@ def split_from_indices_with_scaler(
     amt_train = raw_amount.iloc[idx_train].reset_index(drop=True)
     amt_test = raw_amount.iloc[idx_test].reset_index(drop=True)
 
-    # Fit scaler on TRAINING Amount only
     scaler = RobustScaler()
     X_tr_raw = X_tr_raw.copy()
     X_te_raw = X_te_raw.copy()
     X_tr_raw["Amount_scaled"] = scaler.fit_transform(X_tr_raw[["Amount"]])
-    X_te_raw["Amount_scaled"] = scaler.transform(X_te_raw[["Amount"]])  # transform only
+    X_te_raw["Amount_scaled"] = scaler.transform(X_te_raw[["Amount"]])
 
     feat_cols = [c for c in X_tr_raw.columns if c.startswith("V")] + ["Amount_scaled"]
     return {
@@ -183,7 +182,6 @@ def create_leaked_dataset(
     """
     X_raw, y, raw_amount = _raw_features(df)
 
-    # Fit scaler on full data (leakage #1)
     scaler = RobustScaler()
     X_raw = X_raw.copy()
     X_raw["Amount_scaled"] = scaler.fit_transform(X_raw[["Amount"]])
@@ -192,26 +190,21 @@ def create_leaked_dataset(
 
     n_original = len(X)
 
-    # SMOTE on full data (leakage #2)
     smote = SMOTE(random_state=random_state)
     X_res, y_res = smote.fit_resample(X, y)
 
-    # SMOTE may return a DataFrame or ndarray depending on version; normalise to ndarray.
     if hasattr(X_res, "to_numpy"):
         X_res = X_res.to_numpy()
     if hasattr(y_res, "to_numpy"):
         y_res = y_res.to_numpy()
     X_res = np.ascontiguousarray(X_res, dtype=np.float64)
 
-    # Verify imblearn's SMOTE contract: original rows must occupy [:n_original]
     np.testing.assert_array_equal(y_res[:n_original], y.to_numpy())
     np.testing.assert_allclose(X_res[:n_original], X.to_numpy(), rtol=1e-6, atol=1e-6)
 
-    # Tag which rows are original vs synthetic so A-prime can filter
     is_original = np.zeros(len(y_res), dtype=bool)
     is_original[:n_original] = True
 
-    # Extend raw_amount: synthetic rows get NaN (not used in cost analysis)
     amt_extended = np.full(len(y_res), np.nan)
     amt_extended[:n_original] = raw_amount.values
 
@@ -226,7 +219,7 @@ def create_leaked_dataset(
         "y_train": pd.Series(y_res[idx_tr]).reset_index(drop=True),
         "y_test": pd.Series(y_res[idx_te]).reset_index(drop=True),
         "amount_test": pd.Series(amt_extended[idx_te]).reset_index(drop=True),
-        "original_test_mask": is_original[idx_te],  # True = real transaction
+        "original_test_mask": is_original[idx_te],
         "scaler": scaler,
     }
 
@@ -254,14 +247,12 @@ def create_row_identical_leaked_dataset(
             np.arange(n_original), test_size=test_size, stratify=y, random_state=random_state
         )
 
-    # Fit scaler on full data (leakage #1)
     scaler = RobustScaler()
     X_raw = X_raw.copy()
     X_raw["Amount_scaled"] = scaler.fit_transform(X_raw[["Amount"]])
     feat_cols = [c for c in X_raw.columns if c.startswith("V")] + ["Amount_scaled"]
     X = X_raw[feat_cols]
 
-    # SMOTE on full data (leakage #2)
     smote = SMOTE(random_state=random_state)
     X_res, y_res = smote.fit_resample(X, y)
     if hasattr(X_res, "to_numpy"):
@@ -270,7 +261,6 @@ def create_row_identical_leaked_dataset(
         y_res = y_res.to_numpy()
     X_res = np.ascontiguousarray(X_res, dtype=np.float64)
 
-    # Verify SMOTE keeps original rows at [:n_original]
     np.testing.assert_array_equal(y_res[:n_original], y.to_numpy())
     np.testing.assert_allclose(X_res[:n_original], X.to_numpy(), rtol=1e-6, atol=1e-6)
 

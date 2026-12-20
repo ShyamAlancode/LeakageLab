@@ -20,7 +20,7 @@ def test_point_estimates_match_calculate_metrics(tied):
     fast = bootstrap_fast(y, p, n_bootstrap=5, alert_rate=0.01)
     ref = calculate_metrics(y, p, alert_rate=0.01)
     assert fast["pr_auc"]["point"] == pytest.approx(ref["pr_auc"], abs=1e-9)
-    if not tied:  # with ties, which tied rows fill the last alert slots is arbitrary
+    if not tied:
         assert fast["recall_at_budget"]["point"] == pytest.approx(ref["recall_at_budget"])
         assert fast["precision_at_budget"]["point"] == pytest.approx(ref["precision_at_budget"])
 

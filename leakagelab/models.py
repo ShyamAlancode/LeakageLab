@@ -14,8 +14,6 @@ from sklearn.model_selection import train_test_split
 
 SUPPORTED_MODELS = ["logistic_regression", "random_forest", "lightgbm"]
 
-# Small inner-validation grid for LightGBM so imbalanced (0.17%) runs are not
-# crippled by unregularized defaults (num_leaves=31, min_child_samples=20).
 _LGBM_INNER_GRID = [
     {"n_estimators": 100, "learning_rate": 0.05, "num_leaves": 31, "min_child_samples": 20, "reg_lambda": 0.0},
     {"n_estimators": 300, "learning_rate": 0.03, "num_leaves": 15, "min_child_samples": 50, "reg_lambda": 5.0},
@@ -102,9 +100,6 @@ def get_model(
             "n_estimators": 100,
             "max_depth": 6,
             "learning_rate": 0.05,
-            # Default 200,000 subsamples on our ~227k-510k train sets and causes
-            # artificial bin-sampling variance across seeds (e.g. C0 0.297-0.774).
-            # 10,000,000 guarantees all rows are used across every setup (incl. A').
             "bin_construct_sample_cnt": 10_000_000,
             "random_state": random_state,
             "verbose": -1,

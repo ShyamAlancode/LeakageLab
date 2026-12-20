@@ -196,7 +196,6 @@ def main():
     )
     summary_df = audit["summary_table"]
 
-    # ── Save full per-seed table ───────────────────────────────────────────────
     summary_df.to_csv(out_dir / "results_table_per_seed.csv", index=False)
 
     def _mean_std(vals, fmt, scale=1.0):
@@ -205,7 +204,6 @@ def main():
             return f"{np.nanmean(vals):{fmt}} ± {np.nanstd(vals, ddof=1):{fmt}}"
         return f"{vals[0]:{fmt}}"
 
-    # ── Display table: mean ± std across seeds; CIs averaged across all seeds ─
     display_rows = []
     for (setup, model), g in summary_df.groupby(["setup", "model"], sort=False):
         r = g.iloc[0]
@@ -263,7 +261,6 @@ def main():
     print("\nAUDIT SUMMARY RESULTS:")
     print(table_md)
 
-    # ── Financial cost analysis: OOF threshold selection (+ sensitivity) ───────
     print(f"\nRunning 5-fold OOF financial cost analysis ({cost_models} + sensitivity)...", flush=True)
     cost_all_df, cost_sens_df, seed0_curves = evaluate_oof_cost_across_seeds(
         df, seeds=seeds, models=cost_models, n_splits=5,
@@ -293,7 +290,6 @@ def main():
                 output_path=figures_dir / f"cost_threshold_curve_{label}.png",
             )
 
-    # ── Write run_metadata.json for full reproducibility ───────────────────────
     import imblearn
     import joblib
     import lightgbm
@@ -331,7 +327,6 @@ def main():
     with open(out_dir / "run_metadata.json", "w", encoding="utf-8") as mf:
         json.dump(meta, mf, indent=2)
 
-    # ── Figures ────────────────────────────────────────────────────────────────
     print("\nGenerating figures...")
     plot_precision_recall_comparison(audit, model_name="lightgbm",
                                      output_path=figures_dir / "pr_curves_comparison.png")
@@ -339,7 +334,6 @@ def main():
                                    output_path=figures_dir / "metric_inflation_barchart.png")
     plot_temporal_distribution(df, output_path=figures_dir / "temporal_distribution.png")
 
-    # ── Findings summary ───────────────────────────────────────────────────────
     print("\n" + "=" * 80)
     print("  AUDIT FINDINGS")
     print("=" * 80)
@@ -352,7 +346,6 @@ def main():
 
     baseline = summary_df[summary_df["setup"].str.startswith("Baseline")].iloc[0]
 
-    # Finding 1: row-identical per-seed paired leakage gaps (A' - B) for all models
     print("1. Pre-split leakage (row-identical per-seed paired A' minus B PR-AUC):")
     for m_name in ["logistic_regression", "random_forest", "lightgbm"]:
         sub_ap = _subset("A':", m_name).set_index("seed")["pr_auc"]
@@ -367,7 +360,6 @@ def main():
         elif len(gaps) == 1:
             print(f"   - {m_name:<20}: A'={sub_ap.iloc[0]:.3f} vs B={sub_b.iloc[0]:.3f} | gap = {gaps[0]:+.1f} pts")
 
-    # Finding 2: No-SMOTE vs SMOTE control (B0 vs B, C0 vs C)
     print("2. No-SMOTE control (B0 vs B and C0 vs C PR-AUC):")
     for m_name in ["logistic_regression", "random_forest", "lightgbm"]:
         b0 = _subset("B0:", m_name)["pr_auc"].mean()
@@ -376,7 +368,6 @@ def main():
         c1 = _subset("C:", m_name)["pr_auc"].mean()
         print(f"   - {m_name:<20}: B0={b0:.3f} -> B(SMOTE)={b1:.3f} | C0={c0:.3f} -> C(SMOTE)={c1:.3f}")
 
-    # Finding 3: temporal split (underpowered on 48h window)
     sub_b_lgb = _subset("B:", "lightgbm")
     sub_c_lgb = _subset("C:", "lightgbm")
     if len(sub_b_lgb) and len(sub_c_lgb):
@@ -387,7 +378,6 @@ def main():
             f"({(c_mean - b_mean)*100:+.1f} pts). With 1 split, {c_frauds} frauds, and 48h span, this dataset cannot answer long-term drift."
         )
 
-    # Finding 4: accuracy trap
     if len(sub_b_lgb):
         b_acc = sub_b_lgb["accuracy"].mean()
         print(
@@ -395,7 +385,6 @@ def main():
             f"all-genuine baseline={baseline['accuracy']*100:.2f}% (0% fraud caught)."
         )
 
-    # Finding 5: OOF cost analysis across models
     print(f"5. Financial cost (${args.cost_per_alert:.0f}/false positive, missed fraud = tx Amount USD, 5-fold OOF threshold):")
     for (m_name, setup_lbl), grp in cost_all_df.groupby(["model", "setup"], sort=False):
         oof_std = grp["oof_test_cost"].std(ddof=1) if len(grp) > 1 else 0.0

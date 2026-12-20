@@ -16,7 +16,7 @@ repo_root = Path(__file__).resolve().parent.parent
 if str(repo_root) not in sys.path:
     sys.path.insert(0, str(repo_root))
 
-import leakagelab  # noqa: F401 — must import before sklearn on Windows
+import leakagelab  # noqa: F401
 from leakagelab.data import load_creditcard_data
 from leakagelab.experiments import run_full_audit
 from leakagelab.visualize import plot_metric_inflation_barchart, plot_precision_recall_comparison

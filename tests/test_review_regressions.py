@@ -49,7 +49,7 @@ def test_matched_train_size_independent_of_minority_label(flip):
     _Rec.log.clear()
     leakagelab.audit(_smote_pipe(_Rec()), X, y, cv=StratifiedKFold(5, shuffle=True, random_state=0), metric="roc_auc")
     honest, leaky = _Rec.log[0::2], _Rec.log[1::2]
-    assert honest == leaky  # same size AND same class mix in every fold
+    assert honest == leaky
 
 
 def test_matched_train_size_with_non_default_sampling_strategy():
@@ -99,7 +99,7 @@ def test_passthrough_and_none_steps_are_supported(step):
 
 def test_budget_metrics_tie_breaking_is_stable_and_consistent():
     y = np.array([0, 1, 0, 1, 0, 0, 0, 0, 0, 0] * 10)
-    p = np.where(np.arange(100) < 40, 0.5, 0.0)  # 40 rows tied at the top, budget k=10 inside the tie
+    p = np.where(np.arange(100) < 40, 0.5, 0.0)
     a = calculate_metrics(y, p, alert_rate=0.10)
     b = bootstrap_fast(y, p, n_bootstrap=5, random_state=0, alert_rate=0.10)
     assert a["frauds_caught"] == round(b["recall_at_budget"]["point"] * y.sum())

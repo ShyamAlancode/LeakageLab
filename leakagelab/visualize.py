@@ -7,7 +7,6 @@ import numpy as np
 import pandas as pd
 from sklearn.metrics import precision_recall_curve
 
-# Styling configuration
 plt.style.use("seaborn-v0_8-whitegrid" if "seaborn-v0_8-whitegrid" in plt.style.available else "default")
 plt.rcParams["font.sans-serif"] = "DejaVu Sans"
 plt.rcParams["font.size"] = 10
@@ -95,7 +94,6 @@ def plot_metric_inflation_barchart(
             label=label, color=color, alpha=0.88, edgecolor="black", linewidth=0.5,
         )
 
-        # Value labels above bars (offset above error bar cap)
         for rect, err in zip(rects, stds):
             height = rect.get_height()
             ax.annotate(
@@ -194,22 +192,18 @@ def plot_temporal_distribution(
     """Plot transaction and fraud event frequency over time (seconds since first transaction)."""
     fig, (ax1, ax2) = plt.subplots(2, 1, figsize=(10, 6), sharex=True, dpi=150)
 
-    # Hours since start
     hours = df["Time"] / 3600.0
 
-    # Normal transactions
     ax1.hist(hours[df["Class"] == 0], bins=48, color="#5bc0de", edgecolor="white", alpha=0.8)
     ax1.set_ylabel("Normal Txns", fontsize=10)
     ax1.set_title("Transaction Volume & Fraud Arrival Across 48-Hour Dataset", fontsize=12, fontweight="bold")
     ax1.grid(True, linestyle=":", alpha=0.6)
 
-    # Fraud transactions
     ax2.hist(hours[df["Class"] == 1], bins=48, color="#d9534f", edgecolor="black", alpha=0.9)
     ax2.set_ylabel("Fraud Txns", fontsize=10)
     ax2.set_xlabel("Hours Since First Transaction", fontsize=11)
     ax2.grid(True, linestyle=":", alpha=0.6)
 
-    # Mark 80% temporal split boundary
     split_time_hours = df.sort_values("Time").iloc[int(len(df) * 0.8)]["Time"] / 3600.0
     for ax in [ax1, ax2]:
         ax.axvline(split_time_hours, color="black", linestyle="--", linewidth=1.5, label=f"80% Train/Test Split ({split_time_hours:.1f} hrs)")

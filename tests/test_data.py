@@ -28,8 +28,6 @@ def sample_df():
     return pd.DataFrame({"Time": time, **v, "Amount": amount, "Class": cls})
 
 
-# ── Basic data shape ───────────────────────────────────────────────────────────
-
 def test_raw_features_shape(sample_df):
     X, y, amounts = _raw_features(sample_df)
     assert X.shape == (500, 29), "V1-V28 + Amount"
@@ -39,7 +37,6 @@ def test_raw_features_shape(sample_df):
 
 def test_load_creditcard_data_drop_duplicates(sample_df):
     """load_creditcard_data with drop_duplicates=True must remove exact-row duplicates."""
-    # Inject 10 duplicate rows and verify the loader strips them.
     df_dup = pd.concat([sample_df, sample_df.iloc[:10]], ignore_index=True)
 
     import io
@@ -54,15 +51,12 @@ def test_load_creditcard_data_drop_duplicates(sample_df):
     assert len(loaded) == 500, "Duplicates should be removed by the loader"
 
 
-# ── Scaler must be fit on TRAIN only (the core correctness guarantee) ──────────
-
 def test_scaler_fit_on_train_only(sample_df):
     """The Amount_scaled column in X_test must equal applying the TRAIN-fit
     scaler to the test amounts — not a scaler fit on test amounts."""
     splits = split_random_with_scaler(sample_df, test_size=0.2, random_state=42)
     scaler = splits["scaler"]
 
-    # Reapply the returned scaler to the raw test amounts
     test_amount_raw = splits["amount_test"].to_frame(name="Amount")
     expected_scaled = scaler.transform(test_amount_raw).ravel()
 
@@ -77,12 +71,11 @@ def test_scaler_not_fit_on_whole_dataset(sample_df):
     """Scaler center_ must differ between whole-data fit and train-only fit
     (unless Amount distribution happens to be identical, which is negligible)."""
     splits = split_random_with_scaler(sample_df, test_size=0.2, random_state=42)
-    train_scaler = splits["scaler"]  # fit on 80% of data
+    train_scaler = splits["scaler"]
 
     full_scaler = RobustScaler()
     full_scaler.fit(sample_df[["Amount"]])
 
-    # The medians will differ (train ≠ full dataset)
     assert not np.isclose(
         train_scaler.center_[0], full_scaler.center_[0], rtol=1e-9
     ), "Scaler appears to have been fit on the full dataset."
@@ -98,8 +91,6 @@ def test_temporal_scaler_fit_on_train_only(sample_df):
     np.testing.assert_allclose(actual, expected, rtol=1e-6)
 
 
-# ── Split proportions ──────────────────────────────────────────────────────────
-
 def test_random_split_proportions(sample_df):
     splits = split_random_with_scaler(sample_df, test_size=0.2, random_state=42)
     assert len(splits["X_train"]) == 400
@@ -113,18 +104,13 @@ def test_temporal_split_no_time_overlap(sample_df):
     assert splits["X_train"].shape[0] == 400
     assert splits["X_test"].shape[0] == 100
     assert "split_time" in splits
-    # Verify true non-overlap using the split_time boundary
     split_time = splits["split_time"]
-    # Reconstruct raw Time values from the original df via index positions
-    # The train set covers the first 80% of rows sorted by Time
     sorted_df = sample_df.sort_values("Time").reset_index(drop=True)
     max_train_time = sorted_df.iloc[:400]["Time"].max()
     min_test_time = sorted_df.iloc[400:]["Time"].min()
     assert max_train_time <= split_time, "Train rows must not exceed split_time boundary"
     assert min_test_time >= split_time, "Test rows must start at or after split_time"
 
-
-# ── Setup A leakage property ───────────────────────────────────────────────────
 
 def test_setup_a_inflates_test_fraud_rate(sample_df):
     """In Setup A the full test set is ~50% fraud (balanced after SMOTE then split).
@@ -166,8 +152,6 @@ def test_a_prime_train_contains_no_original_test_rows(sample_df):
     """
     ap = create_row_identical_leaked_dataset(sample_df, test_size=0.2, random_state=42)
 
-    # Check none of the A' training rows overlap with test rows by original index.
-    # Original indices must be disjoint; synthetic SMOTE rows are distinct.
     n = len(sample_df)
     from sklearn.model_selection import train_test_split as tts
     y_raw = sample_df["Class"].astype(int)
@@ -176,11 +160,9 @@ def test_a_prime_train_contains_no_original_test_rows(sample_df):
     )
     idx_train_set = set(idx_train.tolist())
     idx_test_set = set(idx_test.tolist())
-    # Original indices must be disjoint
     assert idx_train_set.isdisjoint(idx_test_set), (
         "Some original test-row indices appear in training — data leakage!"
     )
-    # A' train has len(idx_train) + n_synthetic rows; test has len(idx_test) rows
     n_original_in_train = len(idx_train)
     assert len(ap["X_train"]) > n_original_in_train, (
         "A' training should contain synthetic SMOTE rows in addition to original train rows"

@@ -50,7 +50,6 @@ def calculate_metrics(
 
     acc = float(accuracy_score(y_true, y_pred))
 
-    # Guard ROC-AUC against single-class bootstrap resamples
     if len(np.unique(y_true)) > 1:
         roc_auc = float(roc_auc_score(y_true, y_prob))
         pr_auc = float(average_precision_score(y_true, y_prob))
@@ -58,13 +57,9 @@ def calculate_metrics(
         roc_auc = np.nan
         pr_auc = np.nan
 
-    # Operational Alert Budget evaluation (Top k% transactions)
     n_samples = len(y_true)
     k_alerts = max(1, int(n_samples * alert_rate))
 
-    # Get indices of top k highest fraud probabilities
-    # Stable descending order: deterministic across numpy versions/CPUs and identical to
-    # bootstrap_fast's tie-breaking (np.argsort(...)[::-1] reverses tie order and is not stable).
     top_k_indices = np.argsort(-y_prob, kind="stable")[:k_alerts]
     top_k_labels = y_true[top_k_indices]
 
@@ -202,13 +197,10 @@ def financial_threshold_analysis(
         if cost_mode == "all_alerts":
             investigation_cost = (fp_count + tp_count) * cost_per_investigation
         elif cost_mode == "fp_only":
-            # Only FALSE POSITIVES incur the review cost.
-            # True positives are correctly identified fraud (blocked/refunded) —
-            # they carry no extra investigation cost in this model.
             investigation_cost = fp_count * cost_per_investigation
         else:
             raise ValueError(f"Unknown cost_mode: {cost_mode!r}. Use 'fp_only' or 'all_alerts'.")
-        fraud_loss = float(np.nansum(amounts[fn]))   # nansum: tolerates NaN amounts
+        fraud_loss = float(np.nansum(amounts[fn]))
         fraud_prevented = float(np.nansum(amounts[tp]))
         total_cost = investigation_cost + fraud_loss
 
@@ -263,7 +255,7 @@ def bootstrap_fast(
     order = np.argsort(-y_prob, kind="stable")
     ys = y_true[order]
     sp = y_prob[order]
-    group_end = np.r_[sp[1:] != sp[:-1], True]  # last row of each tied-score group
+    group_end = np.r_[sp[1:] != sp[:-1], True]
 
     def _stats(w: np.ndarray) -> Optional[tuple]:
         """w = per-row multiplicities in score-sorted order."""
@@ -271,14 +263,12 @@ def bootstrap_fast(
         cnt = np.cumsum(w)
         total_pos = tp[-1]
         if total_pos == 0 or total_pos == cnt[-1]:
-            return None  # single-class resample
-        # Average precision over distinct score thresholds
+            return None
         tp_e, n_e = tp[group_end], cnt[group_end]
         recall = tp_e / total_pos
         d_recall = np.diff(recall, prepend=0.0)
         prec = np.divide(tp_e, n_e, out=np.zeros_like(tp_e, dtype=float), where=n_e > 0)
         ap = float(np.sum(d_recall * prec))
-        # Top-k alert budget (rows drawn w times count w times)
         pos = int(np.searchsorted(cnt, k, side="left"))
         before_n = cnt[pos - 1] if pos > 0 else 0
         before_tp = tp[pos - 1] if pos > 0 else 0

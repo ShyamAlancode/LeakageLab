@@ -11,7 +11,7 @@ for four classic tutorial/Kaggle recipes using `leakagelab.audit()`:
 import sys
 from pathlib import Path
 
-import lightgbm  # noqa: F401 — initialize before sklearn OpenMP on Windows
+import lightgbm  # noqa: F401
 import pandas as pd
 from imblearn.over_sampling import RandomOverSampler, SMOTE
 from imblearn.pipeline import Pipeline as ImbPipeline
@@ -24,8 +24,8 @@ repo_root = Path(__file__).resolve().parent.parent
 if str(repo_root) not in sys.path:
     sys.path.insert(0, str(repo_root))
 
-import leakagelab  # noqa: E402
-from leakagelab.data import _raw_features, load_creditcard_data  # noqa: E402
+import leakagelab
+from leakagelab.data import _raw_features, load_creditcard_data
 
 
 def main() -> None:
