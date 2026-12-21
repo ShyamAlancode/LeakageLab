@@ -6,7 +6,7 @@ Usage
    python scripts/prevalence_labelling.py prepare --scan-json scan_rows.json --out-dir outputs/labelling
 
 2. Score completed sheets (`rater1.csv`, `rater2.csv`) against `scan_rows.json`:
-   python scripts/prevalence_labelling.py score --scan-json scan_rows.json --rater1 outputs/labelling/rater1_sheet.csv --rater2 outputs/labelling/rater2_sheet.csv
+   python scripts/prevalence_labelling.py score --key-csv outputs/labelling/scanner_key_private.csv --rater1 outputs/labelling/rater1_sheet.csv --rater2 outputs/labelling/rater2_sheet.csv
 """
 
 from __future__ import annotations
@@ -49,8 +49,12 @@ def prepare_labelling_sheets(
 ) -> Tuple[Path, Path, Path]:
     """Create blinded rater sheets (without scanner verdicts) plus a private key CSV."""
     rng = np.random.default_rng(seed)
-    flagged = [r for r in scan_rows if "RESAMPLE_BEFORE_SPLIT" in r.get("kinds", [])]
-    unflagged = [r for r in scan_rows if "RESAMPLE_BEFORE_SPLIT" not in r.get("kinds", [])]
+    # Population of interest = files that actually call a resampler. Rows without the
+    # `uses_resampling` field (older scan_rows.json) are kept for backward compatibility.
+    pool = [r for r in scan_rows if r.get("uses_resampling", True)]
+    flagged = [r for r in pool if "RESAMPLE_BEFORE_SPLIT" in r.get("kinds", [])]
+    unflagged = [r for r in pool if "RESAMPLE_BEFORE_SPLIT" not in r.get("kinds", [])]
+    pool_size = {"flagged": len(flagged), "unflagged": len(unflagged)}
 
     def _pick(pool: List[dict], k: int) -> List[dict]:
         if len(pool) <= k:
@@ -58,7 +62,9 @@ def prepare_labelling_sheets(
         idx = rng.choice(len(pool), size=k, replace=False)
         return [pool[int(i)] for i in idx]
 
-    selected = _pick(flagged, n_flagged) + _pick(unflagged, n_unflagged)
+    picked_f, picked_u = _pick(flagged, n_flagged), _pick(unflagged, n_unflagged)
+    n_drawn = {"flagged": len(picked_f), "unflagged": len(picked_u)}
+    selected = picked_f + picked_u
     order = rng.permutation(len(selected))
     selected = [selected[int(i)] for i in order]
 
@@ -78,7 +84,11 @@ def prepare_labelling_sheets(
             "path": item["path"],
             "scanner_flagged": "RESAMPLE_BEFORE_SPLIT" in item.get("kinds", []),
             "scanner_kinds": ";".join(item.get("kinds", [])),
+            "stratum": "flagged" if "RESAMPLE_BEFORE_SPLIT" in item.get("kinds", []) else "unflagged",
         })
+    for kr in key_rows:  # needed to weight estimates back up to the population
+        kr["stratum_pool_size"] = pool_size[kr["stratum"]]
+        kr["stratum_sample_size"] = n_drawn[kr["stratum"]]
 
     out_dir = Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -90,6 +100,45 @@ def prepare_labelling_sheets(
     pd.DataFrame(blind_rows).to_csv(r2_path, index=False)
     pd.DataFrame(key_rows).to_csv(key_path, index=False)
     return r1_path, r2_path, key_path
+
+
+def weighted_estimates(agreed: pd.DataFrame, n_draws: int = 20000, seed: int = 0) -> Dict[str, object]:
+    """Population precision / recall / prevalence from the two-strata sample.
+
+    Flagged and unflagged files are sampled at different rates, so raw TP/FN counts
+    over-weight the sparsely sampled unflagged stratum's misses (biasing recall upward).
+    Each stratum's leak rate is scaled by its pool size:
+        recall = N_f*p_f / (N_f*p_f + N_u*p_u),  prevalence = (N_f*p_f + N_u*p_u) / (N_f + N_u).
+    CIs: independent Jeffreys-Beta posteriors for p_f and p_u.
+    """
+    if not {"stratum", "stratum_pool_size"}.issubset(agreed.columns):
+        return {}
+    f = agreed[agreed["stratum"] == "flagged"]
+    u = agreed[agreed["stratum"] == "unflagged"]
+    if f.empty or u.empty:
+        return {}
+    leak = agreed["r1"].isin(["test_leak", "cv_leak"])
+    n_f, n_u = int(f["stratum_pool_size"].iloc[0]), int(u["stratum_pool_size"].iloc[0])
+    k_f, m_f = int(leak[f.index].sum()), len(f)
+    k_u, m_u = int(leak[u.index].sum()), len(u)
+    rng = np.random.default_rng(seed)
+    pf = rng.beta(k_f + 0.5, m_f - k_f + 0.5, n_draws)
+    pu = rng.beta(k_u + 0.5, m_u - k_u + 0.5, n_draws)
+    tp_hat, fn_hat = n_f * k_f / m_f, n_u * k_u / m_u
+
+    def ci(x: np.ndarray) -> List[float]:
+        return [round(float(np.percentile(x, 2.5)), 4), round(float(np.percentile(x, 97.5)), 4)]
+
+    return {
+        "pool_flagged": n_f,
+        "pool_unflagged": n_u,
+        "weighted_precision": round(k_f / m_f, 4),
+        "weighted_precision_ci_95": ci(pf),
+        "weighted_recall": round(tp_hat / (tp_hat + fn_hat), 4) if tp_hat + fn_hat > 0 else float("nan"),
+        "weighted_recall_ci_95": ci((n_f * pf) / (n_f * pf + n_u * pu)),
+        "prevalence_of_leakage": round((tp_hat + fn_hat) / (n_f + n_u), 4),
+        "prevalence_ci_95": ci((n_f * pf + n_u * pu) / (n_f + n_u)),
+    }
 
 
 def score_labelling(
@@ -130,6 +179,7 @@ def score_labelling(
     prec = tp / max(1, tp + fp)
     rec = tp / max(1, tp + fn)
     return {
+        **weighted_estimates(agreed),
         "n_rated": int(len(scored)),
         "n_agreed_clear": int(len(agreed)),
         "kappa_4class": round(kappa_4class, 4),
@@ -140,8 +190,9 @@ def score_labelling(
         "tn": tn,
         "precision": round(prec, 4),
         "precision_ci_95": [round(x, 4) for x in wilson_ci(tp, tp + fp)],
-        "recall": round(rec, 4),
-        "recall_ci_95": [round(x, 4) for x in wilson_ci(tp, tp + fn)],
+        # Unweighted: only valid if both strata were sampled at the same rate. Prefer weighted_*.
+        "recall_unweighted": round(rec, 4),
+        "recall_unweighted_ci_95": [round(x, 4) for x in wilson_ci(tp, tp + fn)],
     }
 
 
