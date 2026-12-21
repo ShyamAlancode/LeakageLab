@@ -111,9 +111,19 @@ def _score_predictions(
     return float(roc_auc_score(y_true, P, multi_class="ovr", average="macro", labels=cls))
 
 
+def _slice_rows(X_obj: Any, idx: np.ndarray) -> Any:
+    return X_obj.iloc[idx] if isinstance(X_obj, pd.DataFrame) else X_obj[idx]
+
+
+def _rows_equal(a: np.ndarray, b: np.ndarray) -> bool:
+    if np.issubdtype(a.dtype, np.number) and np.issubdtype(b.dtype, np.number):
+        return bool(np.allclose(a, b, rtol=1e-6, atol=1e-6))
+    return bool(np.array_equal(a, b))
+
+
 def _update_row_origin_after_resample(
     step: Any,
-    X_curr: np.ndarray,
+    X_curr: Any,
     y_curr: np.ndarray,
     X_res_arr: np.ndarray,
     y_res_arr: np.ndarray,
@@ -124,10 +134,11 @@ def _update_row_origin_after_resample(
     Returns (new_row_origin, is_append_only) where synthetic rows are tagged -1.
     """
     n_before = len(y_curr)
+    X_curr_arr = X_curr.to_numpy() if isinstance(X_curr, pd.DataFrame) else np.asarray(X_curr)
     is_append = (
         len(y_res_arr) >= n_before
         and np.array_equal(y_res_arr[:n_before], y_curr)
-        and np.allclose(X_res_arr[:n_before], X_curr, rtol=1e-6, atol=1e-6)
+        and _rows_equal(X_res_arr[:n_before], X_curr_arr)
     )
     if is_append:
         new_origin = np.full(len(y_res_arr), -1, dtype=int)
@@ -150,13 +161,16 @@ def _update_row_origin_after_resample(
     # Generic fallback: match rounded feature+label tuples against original rows
     orig_positions = np.where(row_origin >= 0)[0]
     lookup: Dict[tuple, int] = {}
+    is_num = np.issubdtype(X_curr_arr.dtype, np.number) and np.issubdtype(X_res_arr.dtype, np.number)
     for pos in orig_positions:
-        key = (int(y_curr[pos]), *np.round(X_curr[pos], 6).tolist())
+        feats = np.round(X_curr_arr[pos], 6).tolist() if is_num else X_curr_arr[pos].tolist()
+        key = (int(y_curr[pos]), *feats)
         lookup.setdefault(key, int(row_origin[pos]))
 
     new_origin = np.full(len(y_res_arr), -1, dtype=int)
     for i in range(len(y_res_arr)):
-        key = (int(y_res_arr[i]), *np.round(X_res_arr[i], 6).tolist())
+        feats = np.round(X_res_arr[i], 6).tolist() if is_num else X_res_arr[i].tolist()
+        key = (int(y_res_arr[i]), *feats)
         if key in lookup:
             new_origin[i] = lookup[key]
     return new_origin, False
@@ -188,7 +202,7 @@ def _dense(a: Any) -> np.ndarray:
 
 def _run_pre_split_leaky_fold(
     pipeline: Any,
-    X_arr: np.ndarray,
+    X_in: Any,
     y_arr: np.ndarray,
     idx_train: np.ndarray,
     idx_test: np.ndarray,
@@ -202,9 +216,9 @@ def _run_pre_split_leaky_fold(
     _, estimator_proto = steps[-1]
 
     n_orig = len(y_arr)
-    X_curr = X_arr.copy()
+    X_curr = X_in.copy()
     y_curr = y_arr.copy()
-    X_test_curr = X_arr[idx_test].copy()
+    X_test_curr = _slice_rows(X_in, idx_test).copy()
     row_origin = np.arange(n_orig, dtype=int)
     has_sampler = False
     last_sampler = None
@@ -249,7 +263,7 @@ def _run_pre_split_leaky_fold(
         train_idx = train_orig_pos
 
     est = clone(estimator_proto)
-    est.fit(X_curr[train_idx], y_curr[train_idx])
+    est.fit(_slice_rows(X_curr, train_idx), y_curr[train_idx])
     return est.predict_proba(X_test_curr)
 
 
@@ -291,10 +305,17 @@ def audit(
     if not hasattr(pipeline, "steps") or len(pipeline.steps) < 1:
         raise ValueError("`pipeline` must be a sklearn or imblearn Pipeline with at least 1 step.")
 
-    X_df = pd.DataFrame(X) if not isinstance(X, pd.DataFrame) else X
+    is_df = isinstance(X, pd.DataFrame)
+    X_df = X.reset_index(drop=True) if is_df else pd.DataFrame(X)
     n_dups = int(X_df.duplicated().sum())
-    X_arr = np.asarray(X_df, dtype=np.float64)
-    y_arr = np.asarray(y, dtype=int)
+    X_in = X_df if is_df else np.asarray(X_df, dtype=np.float64)
+    y_raw = np.asarray(y)
+    if not np.issubdtype(y_raw.dtype, np.number) or y_raw.dtype == bool:
+        from sklearn.preprocessing import LabelEncoder
+
+        y_arr = LabelEncoder().fit_transform(y_raw)
+    else:
+        y_arr = np.asarray(y_raw, dtype=int)
     groups_arr = np.asarray(groups) if groups is not None else None
 
     if groups_arr is not None and isinstance(cv, int) and not isinstance(cv, bool):
@@ -306,12 +327,12 @@ def audit(
 
     if isinstance(cv, int) and not isinstance(cv, bool):
         splitter = RepeatedStratifiedKFold(n_splits=cv, n_repeats=n_repeats, random_state=random_state)
-        splits_list = list(splitter.split(X_arr, y_arr))
+        splits_list = list(splitter.split(np.zeros(len(y_arr)), y_arr))
         n_splits_cv = cv
         repeats_report = n_repeats
     elif callable(getattr(cv, "split", None)) and not isinstance(cv, (str, bytes)):
         splits_list = list(
-            cv.split(X_arr, y_arr, groups_arr) if groups_arr is not None else cv.split(X_arr, y_arr)
+            cv.split(X_in, y_arr, groups_arr) if groups_arr is not None else cv.split(X_in, y_arr)
         )
         if hasattr(cv, "n_splits"):
             n_splits_cv = int(cv.n_splits)
@@ -328,13 +349,13 @@ def audit(
     for fold_id, (idx_tr, idx_te) in enumerate(splits_list):
         # Honest: full pipeline fit strictly inside training fold
         honest_pipe = clone(pipeline)
-        honest_pipe.fit(X_arr[idx_tr], y_arr[idx_tr])
-        p_honest = honest_pipe.predict_proba(X_arr[idx_te])
+        honest_pipe.fit(_slice_rows(X_in, idx_tr), y_arr[idx_tr])
+        p_honest = honest_pipe.predict_proba(_slice_rows(X_in, idx_te))
         s_honest = _score_predictions(y_arr[idx_te], p_honest, metric, classes=honest_pipe.classes_)
 
         # Leaked (row-identical A'): pre-estimator steps fit on full (X, y)
         p_leaky = _run_pre_split_leaky_fold(
-            pipeline, X_arr, y_arr, idx_tr, idx_te,
+            pipeline, X_in, y_arr, idx_tr, idx_te,
             match_train_size=match_train_size, random_state=random_state + fold_id,
         )
         s_leaky = _score_predictions(y_arr[idx_te], p_leaky, metric, classes=honest_pipe.classes_)

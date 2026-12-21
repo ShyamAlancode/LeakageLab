@@ -3,7 +3,7 @@
 Measures PR-AUC inflation (A' minus B, Nadeau-Bengio 95% CIs) across four
 pre-split leakage types:
 1. Pre-split SMOTE oversampling (RandomForest)
-2. Pre-split RobustScaler normalization (RandomForest)
+2. Pre-split RobustScaler normalization (KNeighborsClassifier)
 3. Pre-split SelectKBest feature selection (LogisticRegression)
 4. Pre-split PCA dimensionality reduction (RandomForest)
 """
@@ -20,6 +20,7 @@ from sklearn.decomposition import PCA
 from sklearn.ensemble import RandomForestClassifier
 from sklearn.feature_selection import SelectKBest, f_classif
 from sklearn.linear_model import LogisticRegression
+from sklearn.neighbors import KNeighborsClassifier
 from sklearn.pipeline import Pipeline as SkPipeline
 from sklearn.preprocessing import RobustScaler
 
@@ -66,10 +67,10 @@ def main():
                 ]),
             ),
             (
-                "Pre-split Scaling (RF)",
+                "Pre-split Scaling (KNN)",
                 SkPipeline([
                     ("scaler", RobustScaler()),
-                    ("clf", RandomForestClassifier(n_estimators=50, max_depth=10, random_state=42, n_jobs=-1)),
+                    ("clf", KNeighborsClassifier(n_neighbors=5, n_jobs=-1)),
                 ]),
             ),
             (

@@ -152,3 +152,31 @@ def test_audit_rejects_invalid_cv():
     pipe = SkPipeline([("clf", LogisticRegression(max_iter=500, random_state=2))])
     with pytest.raises(ValueError, match="split"):
         leakagelab.audit(pipe, X, y, cv="invalid")
+
+
+def test_audit_supports_column_transformer_and_string_labels():
+    from sklearn.compose import ColumnTransformer
+    from sklearn.preprocessing import OneHotEncoder
+
+    rng = np.random.RandomState(13)
+    n = 160
+    df = pd.DataFrame({
+        "num1": rng.normal(size=n),
+        "num2": rng.exponential(scale=10.0, size=n),
+        "cat": rng.choice(["card", "wire", "ach"], size=n),
+    })
+    y = np.array(["fraud" if i % 8 == 0 else "legit" for i in range(n)])
+
+    pre = ColumnTransformer([
+        ("num", StandardScaler(), ["num1", "num2"]),
+        ("cat", OneHotEncoder(handle_unknown="ignore"), ["cat"]),
+    ])
+    pipe = ImbPipeline([
+        ("pre", pre),
+        ("smote", SMOTE(k_neighbors=2, random_state=13)),
+        ("clf", LogisticRegression(max_iter=500, random_state=13)),
+    ])
+    rep = leakagelab.audit(pipe, df, y, cv=3, n_repeats=1, metric="pr_auc", random_state=13)
+    assert len(rep.fold_scores) == 3
+    assert 0.0 <= rep.honest_mean <= 1.0
+    assert 0.0 <= rep.leaky_mean <= 1.0

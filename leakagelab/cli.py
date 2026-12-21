@@ -130,7 +130,9 @@ def main():
     parser.add_argument("--output-dir", type=str, default="outputs")
     parser.add_argument(
         "--seeds", type=str, default="42",
-        help="Comma-separated seeds, e.g. '42,0,1,7'. More seeds give tighter estimates of training variability.",
+        help="Comma-separated seeds (e.g. '42,0,1,7'). For A'/A'-Scaler/B0/B, len(seeds) "
+             "selects how many 5x2 RepeatedStratifiedKFold folds to run (max 10); for C/C0, "
+             "each seed trains on the single chronological split.",
     )
     parser.add_argument(
         "--n-jobs", type=int, default=1,
