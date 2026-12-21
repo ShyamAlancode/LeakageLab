@@ -1,0 +1,17 @@
+dataset,n_samples,pos_rate_pct,model,honest_pr_auc,leaky_pr_auc,inflation_pts,nb_ci_lo_pts,nb_ci_hi_pts,leakage_detected
+UCI Digits (8 vs rest),1797,9.683,logistic_regression,0.8786,0.902,2.35,0.94,3.75,True
+UCI Digits (8 vs rest),1797,9.683,random_forest,0.9709,0.9949,2.4,0.29,4.51,True
+UCI Digits (8 vs rest),1797,9.683,lightgbm,0.9763,0.9928,1.66,-0.28,3.6,False
+UCI Digits (8 vs rest),1797,9.683,mlp,0.9689,0.9911,2.22,0.37,4.07,True
+UCI Breast Cancer,569,37.258,logistic_regression,0.9938,0.9936,-0.01,-0.37,0.34,False
+UCI Breast Cancer,569,37.258,random_forest,0.9881,0.9926,0.45,-0.17,1.07,False
+UCI Breast Cancer,569,37.258,lightgbm,0.9907,0.9952,0.44,-0.2,1.09,False
+UCI Breast Cancer,569,37.258,mlp,0.991,0.995,0.4,-0.04,0.85,False
+Synthetic Imbalanced (2%),5000,2.52,logistic_regression,0.3761,0.3978,2.18,-0.19,4.54,False
+Synthetic Imbalanced (2%),5000,2.52,random_forest,0.5052,0.9887,48.34,38.13,58.55,True
+Synthetic Imbalanced (2%),5000,2.52,lightgbm,0.5865,0.9835,39.71,27.62,51.79,True
+Synthetic Imbalanced (2%),5000,2.52,mlp,0.5159,0.9479,43.2,32.0,54.4,True
+ULB Credit Card Fraud,283726,0.167,logistic_regression,0.7223,0.7263,0.4,-0.24,1.05,False
+ULB Credit Card Fraud,283726,0.167,random_forest,0.791,0.9182,12.71,9.72,15.71,True
+ULB Credit Card Fraud,283726,0.167,lightgbm,0.8143,0.9228,10.85,3.42,18.27,True
+ULB Credit Card Fraud,283726,0.167,mlp,0.8011,0.9716,17.05,13.49,20.62,True
