@@ -58,7 +58,7 @@ jobs:
       - name: Run tests against the installed package
         run: |
           mkdir -p /tmp/t/outputs
-          cp -r tests /tmp/t/
+          cp -r tests scripts /tmp/t/
           cp outputs/results_table_per_seed.csv outputs/cost_summary_per_seed.csv /tmp/t/outputs/
           cd /tmp/t
           python -m pytest tests -q -p no:cacheprovider

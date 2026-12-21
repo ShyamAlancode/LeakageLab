@@ -1,10 +1,11 @@
 """Unit tests for two-rater labelling sheet generation and Cohen's kappa scoring."""
 
-import pandas as pd
-
 import numpy as np
+import pandas as pd
+import pytest
 
-from scripts.prevalence_labelling import (
+pytest.importorskip("scripts.prevalence_labelling")
+from scripts.prevalence_labelling import (  # noqa: E402
     prepare_labelling_sheets,
     score_labelling,
     weighted_estimates,
