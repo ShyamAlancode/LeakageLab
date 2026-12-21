@@ -13,6 +13,8 @@ dist/
 venv/
 data/
 archive/
+corpus/
+scan_rows.json
 outputs/partial*/
 *.zip
 .env
