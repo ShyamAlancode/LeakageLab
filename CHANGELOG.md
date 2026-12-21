@@ -4,6 +4,12 @@ All notable changes to LeakageLab are documented in this file.
 
 ## [Unreleased]
 
+## [0.5.2] - 2026-12-21
+
+### Changed
+- Clarified RF (`about +12 to +13 pts`, `~0.5–1 pt` row-order variance) and LightGBM (`roughly +10 to +13 pts`, up to `~3 pts` variance) notes in `README.md` following ULB row-order verification.
+- Restored key "why" comments in `leakagelab/auditor.py` (Nadeau–Bengio ratio, sklearn positive-label convention, fold-loop markers, row-origin fallback).
+
 ## [0.5.1] - 2026-12-20
 
 ### Fixed
