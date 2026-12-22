@@ -74,7 +74,7 @@ def plot_metric_inflation_barchart(
         ("A':", "Setup A' (Leaked, Row-Identical Test)", "#f0ad4e"),
         ("B0:", "Setup B0 (Honest, No SMOTE)", "#6c757d"),
         ("B:", "Setup B (Honest, SMOTE in Train)", "#0275d8"),
-        ("C:", "Setup C (Time-Ordered, SMOTE)", "#5cb85c"),
+        ("C:", "Setup C (Time-Ordered, SMOTE; 1 split)", "#5cb85c"),
     ]
 
     width = 0.16
@@ -85,16 +85,18 @@ def plot_metric_inflation_barchart(
             vals = subset[subset["model"] == m]["pr_auc"].to_numpy(dtype=float)
             means.append(float(np.nanmean(vals)) if len(vals) > 0 else 0.0)
             stds.append(float(np.nanstd(vals, ddof=1)) if len(vals) > 1 else 0.0)
-        yerr = stds if any(s > 0 for s in stds) else None
+        single_split = setup_prefix == "C:"
+        yerr = None if single_split or not any(s > 0 for s in stds) else stds
 
         offset = (idx - 2.0) * width
         rects = ax.bar(
             x + offset, means, width, yerr=yerr, capsize=3,
             error_kw={"elinewidth": 1.2, "ecolor": "#333333"},
             label=label, color=color, alpha=0.88, edgecolor="black", linewidth=0.5,
+            hatch="//" if single_split else None,
         )
 
-        for rect, err in zip(rects, stds):
+        for rect, err in zip(rects, [0.0] * len(stds) if single_split else stds):
             height = rect.get_height()
             ax.annotate(
                 f"{height:.2f}",
@@ -104,7 +106,7 @@ def plot_metric_inflation_barchart(
             )
 
     ax.set_title(
-        "PR-AUC Across Evaluation Setups (Mean ± Std Across Seeds)",
+        "PR-AUC Across Evaluation Setups (Mean ± Std Across Folds)",
         fontsize=13, fontweight="bold", pad=62,
     )
     ax.set_ylabel("PR-AUC (Average Precision)", fontsize=11)
@@ -118,6 +120,7 @@ def plot_metric_inflation_barchart(
         loc="lower center", bbox_to_anchor=(0.5, 1.01),
         ncol=2, frameon=True, fontsize=9,
     )
+    ax.grid(axis="x", visible=False)
     ax.grid(axis="y", linestyle=":", alpha=0.7)
 
     fig.tight_layout()
