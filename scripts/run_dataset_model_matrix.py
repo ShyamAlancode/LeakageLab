@@ -49,7 +49,7 @@ def _datasets():
         flip_y=0.01,
         random_state=42,
     )
-    yield "Synthetic Imbalanced (2%)", X_syn, y_syn
+    yield "Synthetic Imbalanced (2.5%)", X_syn, y_syn
 
     try:
         df_cc = load_creditcard_data()
