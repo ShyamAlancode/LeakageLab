@@ -4,6 +4,16 @@ All notable changes to LeakageLab are documented in this file.
 
 ## [Unreleased]
 
+## [0.5.3] - 2026-12-22
+
+### Added
+- Support for mixed-type `ColumnTransformer` DataFrames and string target labels in `leakagelab.audit()`.
+- Weighted two-rater labelling scorer (`scripts/prevalence_labelling.py`) and Dataset × Model inflation matrix (`scripts/run_dataset_model_matrix.py`).
+
+### Fixed
+- Absolute `raw.githubusercontent.com` image URLs in `README.md` so figures render on PyPI.
+- `fresh-install` CI job copies `scripts/` alongside `tests/` and guards `scripts.prevalence_labelling` import.
+
 ## [0.5.2] - 2026-12-21
 
 ### Changed
