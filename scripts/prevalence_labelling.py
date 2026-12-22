@@ -22,7 +22,7 @@ import numpy as np
 import pandas as pd
 from sklearn.metrics import cohen_kappa_score
 
-VALID_LABELS = ("clean", "test_leak", "cv_leak", "unclear")
+VALID_LABELS = ("clean", "test_leak", "cv_leak", "unclear", "no_eval")
 
 
 def wilson_ci(k: int, n: int, z: float = 1.959963984540054) -> Tuple[float, float]:
@@ -118,6 +118,7 @@ def weighted_estimates(agreed: pd.DataFrame, n_draws: int = 20000, seed: int = 0
     if f.empty or u.empty:
         return {}
     leak = agreed["r1"].isin(["test_leak", "cv_leak"])
+    no_eval = agreed["r1"] == "no_eval"
     n_f, n_u = int(f["stratum_pool_size"].iloc[0]), int(u["stratum_pool_size"].iloc[0])
     k_f, m_f = int(leak[f.index].sum()), len(f)
     k_u, m_u = int(leak[u.index].sum()), len(u)
@@ -125,6 +126,10 @@ def weighted_estimates(agreed: pd.DataFrame, n_draws: int = 20000, seed: int = 0
     pf = rng.beta(k_f + 0.5, m_f - k_f + 0.5, n_draws)
     pu = rng.beta(k_u + 0.5, m_u - k_u + 0.5, n_draws)
     tp_hat, fn_hat = n_f * k_f / m_f, n_u * k_u / m_u
+    e_f, e_u = int(no_eval[f.index].sum()), int(no_eval[u.index].sum())
+    qf = rng.beta(e_f + 0.5, m_f - e_f + 0.5, n_draws)
+    qu = rng.beta(e_u + 0.5, m_u - e_u + 0.5, n_draws)
+    ne_share = (n_f * e_f / m_f + n_u * e_u / m_u) / (n_f + n_u)
 
     def ci(x: np.ndarray) -> List[float]:
         return [round(float(np.percentile(x, 2.5)), 4), round(float(np.percentile(x, 97.5)), 4)]
@@ -138,6 +143,13 @@ def weighted_estimates(agreed: pd.DataFrame, n_draws: int = 20000, seed: int = 0
         "weighted_recall_ci_95": ci((n_f * pf) / (n_f * pf + n_u * pu)),
         "prevalence_of_leakage": round((tp_hat + fn_hat) / (n_f + n_u), 4),
         "prevalence_ci_95": ci((n_f * pf + n_u * pu) / (n_f + n_u)),
+        # Files that never evaluate on held-out data cannot leak; report prevalence among those that do.
+        "no_eval_share": round(ne_share, 4),
+        "no_eval_share_ci_95": ci((n_f * qf + n_u * qu) / (n_f + n_u)),
+        "prevalence_among_evaluated": round(
+            ((tp_hat + fn_hat) / (n_f + n_u)) / (1.0 - ne_share), 4) if ne_share < 1 else float("nan"),
+        "prevalence_among_evaluated_ci_95": ci(
+            ((n_f * pf + n_u * pu) / (n_f + n_u)) / (1.0 - (n_f * qf + n_u * qu) / (n_f + n_u))),
     }
 
 
@@ -153,6 +165,10 @@ def score_labelling(
         .merge(rater2_df[["sample_id", "label"]], on="sample_id")
         .rename(columns={"label": "r2"})
     )
+    names = {str(x).strip().lower() for df_ in (rater1_df, rater2_df) if "rater" in df_.columns
+             for x in df_["rater"].dropna().unique()}
+    if "rater" in rater1_df.columns and "rater" in rater2_df.columns and len(names) < 2:
+        raise ValueError("Both sheets were labelled by the same rater; inter-rater agreement needs two people.")
     merged["r1"] = merged["r1"].astype(str).str.strip().str.lower()
     merged["r2"] = merged["r2"].astype(str).str.strip().str.lower()
 

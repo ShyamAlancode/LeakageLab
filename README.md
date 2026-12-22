@@ -199,7 +199,7 @@ LeakageLab/
 │   ├── rerun_lgbm_only.py           # LightGBM-only rerun & table merge helper
 │   ├── run_dataset_model_matrix.py  # 4-dataset x 4-model pre-split SMOTE inflation matrix
 │   └── run_leakage_taxonomy.py
-├── tests/                   # 62 synthetic unit, regression & smoke tests
+├── tests/                   # 70 synthetic unit, regression & smoke tests
 ├── outputs/                 # results_table.md, paired_summary.csv, dataset_model_matrix.csv, leakage_taxonomy.csv, public_recipes_audit.csv, figures/
 ├── requirements.txt
 ├── requirements-dev.txt
