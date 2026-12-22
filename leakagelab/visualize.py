@@ -105,7 +105,7 @@ def plot_metric_inflation_barchart(
 
     ax.set_title(
         "PR-AUC Across Evaluation Setups (Mean ± Std Across Seeds)",
-        fontsize=13, fontweight="bold", pad=42,
+        fontsize=13, fontweight="bold", pad=62,
     )
     ax.set_ylabel("PR-AUC (Average Precision)", fontsize=11)
     ax.set_xticks(x)
