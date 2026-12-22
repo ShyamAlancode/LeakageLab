@@ -9,7 +9,7 @@
 
 Many fraud-detection tutorials report **0.999 PR-AUC** because they apply SMOTE before splitting train and test — inflating Random Forest PR-AUC by **+13.4 pts** (`[+9.8, +17.1]`) and tuned LightGBM by **+9.4 pts** (`[+6.4, +12.3]`) on ULB Credit Card Fraud (`283,726` transactions, `0.17%` fraud) even on identical test rows. **LeakageLab** is a `pip`-installable Python tool and reproducible benchmark (a careful replication with extra controls) that isolates evaluation leakage and measures threshold-tuned dollar cost.
 
-![PR-AUC Across Evaluation Setups](outputs/figures/metric_inflation_barchart.png)
+![PR-AUC Across Evaluation Setups](https://raw.githubusercontent.com/ShyamAlancode/LeakageLab/main/outputs/figures/metric_inflation_barchart.png)
 
 ### Quick Example (`pip install leakagelab`)
 
@@ -102,7 +102,7 @@ Outputs were generated with the `v0.3.0` experiment code, which is unchanged in 
 | **LightGBM** | 0.9264 | 0.8329 | 0.8328 | **+9.4 ± 2.2 pts** `[+6.4, +12.3]` | `0.0 ± 0.4 pts` | `+1.5 ± 2.2 pts` `[-1.4, +4.4]` |
 | **Random Forest** | 0.9282 | 0.7943 | 0.7938 | **+13.4 ± 2.8 pts** `[+9.8, +17.1]` | `+0.1 ± 0.2 pts` | `+3.7 ± 3.4 pts` `[-0.8, +8.3]` |
 
-![Precision-Recall Curve Comparison](outputs/figures/pr_curves_comparison.png)
+![Precision-Recall Curve Comparison](https://raw.githubusercontent.com/ShyamAlancode/LeakageLab/main/outputs/figures/pr_curves_comparison.png)
 
 ---
 
@@ -127,7 +127,7 @@ Full sensitivity CSV (`B`, `B0`, `C`, `C0` across all 4 scenarios) is in [output
 
 | Setup B Cost Curve (Fold 0) | Setup C Cost Curve (Seed 42) |
 |---|---|
-| ![Setup B Cost Curve](outputs/figures/cost_threshold_curve_B.png) | ![Setup C Cost Curve](outputs/figures/cost_threshold_curve_C.png) |
+| ![Setup B Cost Curve](https://raw.githubusercontent.com/ShyamAlancode/LeakageLab/main/outputs/figures/cost_threshold_curve_B.png) | ![Setup C Cost Curve](https://raw.githubusercontent.com/ShyamAlancode/LeakageLab/main/outputs/figures/cost_threshold_curve_C.png) |
 
 ---
 
